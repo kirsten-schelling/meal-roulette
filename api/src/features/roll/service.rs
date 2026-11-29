@@ -734,8 +734,9 @@ impl Grid {
         let min_gap = self.rows.first().map_or(0, Vec::len);
         let due = min_gap + 1;
         for (row, recipe) in self.rows.iter_mut().zip(recipes) {
-            row.push(i32::from(history.within_min_gap(recipe)));
-            row.push(i32::from(history.due(recipe)));
+            let recent = history.within_min_gap(recipe);
+            row.push(i32::from(recent));
+            row.push(i32::from(!recent && history.due(recipe)));
         }
         let flagged = |column: usize| self.rows.iter().filter(|row| row[column] == 1).count();
         let (recent, due_count) = (flagged(min_gap), flagged(due));
@@ -1833,6 +1834,14 @@ mod tests {
             let picks = solve(&grid, 7, seed).unwrap().picks;
             assert!(picks.contains(&0), "seed {seed}: {picks:?}");
         }
+    }
+
+    #[test]
+    fn a_recipe_inside_its_minimum_gap_is_not_due() {
+        let recipes = vec![gapped(Some(1), Some(1))];
+        let grid = gapped_grid(&recipes, &history_over(7, &[(&recipes[0], 3)]));
+        assert_eq!(grid.rows[0][grid.due_column.unwrap()], 0);
+        assert!(grid.due_left_out(&recipes, &[]).is_empty());
     }
 
     #[test]
