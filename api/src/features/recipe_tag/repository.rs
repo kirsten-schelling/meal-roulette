@@ -136,3 +136,51 @@ pub async fn replace_for_recipe(
     .fetch_all(conn)
     .await
 }
+
+/// Gives every recipe in `recipe_ids` each of `tag_ids`, skipping links that exist and
+/// ids of recipes that are gone. Returns the links that were added.
+pub async fn add_to_recipes<'e, E>(
+    executor: E,
+    recipe_ids: &[Uuid],
+    tag_ids: &[Uuid],
+) -> Result<Vec<Uuid>, sqlx::Error>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    sqlx::query_scalar!(
+        r#"
+        INSERT INTO recipe_tag (recipe_id, tag_id)
+        SELECT recipe.id, tag_id
+        FROM recipe CROSS JOIN unnest($2::uuid[]) AS tag_id
+        WHERE recipe.id = ANY($1)
+        ON CONFLICT ON CONSTRAINT uq_recipe_tag DO NOTHING
+        RETURNING id
+        "#,
+        recipe_ids,
+        tag_ids,
+    )
+    .fetch_all(executor)
+    .await
+}
+
+/// Takes each of `tag_ids` off every recipe in `recipe_ids`. Returns the links removed.
+pub async fn remove_from_recipes<'e, E>(
+    executor: E,
+    recipe_ids: &[Uuid],
+    tag_ids: &[Uuid],
+) -> Result<Vec<Uuid>, sqlx::Error>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    sqlx::query_scalar!(
+        r#"
+        DELETE FROM recipe_tag
+        WHERE recipe_id = ANY($1) AND tag_id = ANY($2)
+        RETURNING id
+        "#,
+        recipe_ids,
+        tag_ids,
+    )
+    .fetch_all(executor)
+    .await
+}

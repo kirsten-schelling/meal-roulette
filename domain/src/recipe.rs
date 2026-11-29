@@ -1,5 +1,6 @@
 use crate::{
     cuisine::CuisineEntry,
+    field_change::FieldChange,
     protein::ProteinEntry,
     recipe_ingredient::RecipeIngredientEntry,
     tag::{TagEntry, TagRef},
@@ -87,6 +88,20 @@ pub struct UpdateRecipe {
     pub protein: ProteinEntry,
     pub cuisine: Option<CuisineEntry>,
     pub tags: Vec<TagEntry>,
+}
+
+/// What a bulk edit changes on every chosen recipe. Tags are added and removed, never
+/// replaced, so each recipe keeps the rest of its own.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct BulkRecipeUpdate {
+    pub main_protein_id: FieldChange<Uuid>,
+    pub cuisine_id: FieldChange<Option<Uuid>>,
+    pub difficulty: FieldChange<i16>,
+    pub time_mins: FieldChange<i16>,
+    pub servings: FieldChange<i16>,
+    pub healthiness: FieldChange<Option<i16>>,
+    pub add_tags: Vec<TagEntry>,
+    pub remove_tags: Vec<Uuid>,
 }
 
 /// A recipe with its lookup values resolved to names, for lists and filters.

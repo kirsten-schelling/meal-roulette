@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE recipe\n        SET main_protein_id = COALESCE($2::uuid, main_protein_id),\n            difficulty = COALESCE($3::smallint, difficulty),\n            time_mins = COALESCE($4::smallint, time_mins),\n            servings = COALESCE($5::smallint, servings),\n            cuisine_id = CASE WHEN $6::bool THEN $7::uuid ELSE cuisine_id END,\n            healthiness = CASE WHEN $8::bool THEN $9::smallint ELSE healthiness END\n        WHERE id = ANY($1)\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "recipe",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid",
+        "Int2",
+        "Int2",
+        "Int2",
+        "Bool",
+        "Uuid",
+        "Bool",
+        "Int2"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "129fac1a3ffe578487291f9efbc7a8064b28d2f3be11cb719aa28e8b57d81128"
+}

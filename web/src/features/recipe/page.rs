@@ -3,18 +3,23 @@ use crate::components::ui::{
     Alert, Badge, Button, ButtonVariant, CellAlign, Column, ConfirmDialog, DataTable, FilterField,
     Heading, Icon, IconButton, IconName, SearchBar, Size, Spinner, Text, Tone,
 };
-use crate::features::recipe::components::{AddRecipeDialog, RecipeCard, ViewToggle};
+use crate::features::recipe::components::{
+    AddRecipeDialog, BulkRecipeDialog, RecipeCard, ViewToggle,
+};
 use crate::features::recipe::filter::{
     matching, CUISINE, DIFFICULTY, HEALTHINESS, MAX_TIME, PROTEIN, SERVINGS, TAG,
 };
 use crate::features::recipe::hooks::use_recipe::{delete_recipe, use_get_recipe_overviews};
 use crate::features::recipe::hooks::use_recipe_view::{use_recipe_view, RecipeView};
+use crate::features::recipe::selection::{ids_at, rows_of, ticked};
 use crate::features::roll::settings::DEFAULT_NUM_DAYS;
 use crate::hooks::use_toast::use_toast;
 use crate::models::error_message;
 use crate::router::Route;
 use dioxus::prelude::*;
 use domain::recipe::{Recipe, RecipeOverview};
+use std::collections::HashSet;
+use uuid::Uuid;
 
 /// Recipes needed to roll a first week: one per day of the roll page's default.
 const FIRST_WEEK_RECIPES: usize = DEFAULT_NUM_DAYS;
@@ -55,7 +60,11 @@ pub fn Recipes() -> Element {
     let mut adding = use_signal(|| false);
     let mut query = use_signal(String::new);
     let mut chips = use_signal(Vec::<String>::new);
-    let mut selected_rows = use_signal(Vec::<usize>::new);
+    // Ticked recipes by id, shared by the table and the cards.
+    let mut selection = use_signal(HashSet::<Uuid>::new);
+    let mut selecting = use_signal(|| false);
+    // The recipes in the bulk edit dialog; empty = no dialog.
+    let mut editing = use_signal(Vec::<RecipeOverview>::new);
     let toast = use_toast();
     let navigator = use_navigator();
     // The recipes waiting on the delete confirmation; empty = no dialog.
@@ -70,13 +79,21 @@ pub fn Recipes() -> Element {
         _ => Vec::new(),
     });
 
-    let mut confirm_selected = move || {
-        let shown = visible.read();
-        let chosen: Vec<Recipe> = selected_rows()
-            .iter()
-            .filter_map(|&i| shown.get(i).map(|o| o.recipe.clone()))
-            .collect();
-        deleting.set(chosen);
+    // Only recipes on screen stay ticked, so an edit or delete never reaches one the
+    // search or filters hide.
+    use_effect(move || {
+        let shown: HashSet<Uuid> = visible.read().iter().map(|o| o.recipe.id).collect();
+        if selection.peek().iter().any(|id| !shown.contains(id)) {
+            selection.write().retain(|id| shown.contains(id));
+        }
+    });
+    let chosen = use_memo(move || ticked(&visible.read(), &selection.read()));
+
+    let mut toggle = move |id: Uuid| {
+        let mut ticks = selection.write();
+        if !ticks.remove(&id) {
+            ticks.insert(id);
+        }
     };
 
     let open_row = move |i: usize| {
@@ -118,6 +135,7 @@ pub fn Recipes() -> Element {
                 toast.show(Some("Couldn't delete".to_string()), message, Tone::Red);
             }
             deleting.set(Vec::new());
+            selection.set(HashSet::new());
             delete_busy.set(false);
         });
     };
@@ -277,22 +295,64 @@ pub fn Recipes() -> Element {
                 ViewToggle {
                     view: view.get(),
                     on_change: move |next: RecipeView| {
-                        if next == RecipeView::Cards {
-                            selected_rows.set(Vec::new());
+                        if next == RecipeView::Cards && !selection.read().is_empty() {
+                            selecting.set(true);
                         }
                         view.set(next);
                     },
                 }
+                if view.get() == RecipeView::Cards {
+                    Button {
+                        variant: ButtonVariant::Outline,
+                        size: Size::Sm,
+                        onclick: move |_| {
+                            if selecting() {
+                                selection.set(HashSet::new());
+                            }
+                            selecting.set(!selecting());
+                        },
+                        if selecting() {
+                            "Done"
+                        } else {
+                            "Select"
+                        }
+                    }
+                }
                 }
             }
 
-            if view.get() == RecipeView::Table && !selected_rows().is_empty() {
+            if !editing.read().is_empty() {
+                BulkRecipeDialog {
+                    recipes: editing(),
+                    on_close: move |_| editing.set(Vec::new()),
+                    on_saved: move |changed: u64| {
+                        editing.set(Vec::new());
+                        selection.set(HashSet::new());
+                        recipes.restart();
+                        let message = match changed {
+                            1 => "1 recipe was updated.".to_string(),
+                            n => format!("{n} recipes were updated."),
+                        };
+                        toast.show(Some("Saved".to_string()), message, Tone::Green);
+                    },
+                }
+            }
+
+            if !chosen.read().is_empty() && editing.read().is_empty() {
                 div { class: "mr-bulkbar",
-                    Text { small: true, "{selected_rows().len()} selected" }
+                    Text { small: true, "{chosen.read().len()} selected" }
+                    Button {
+                        variant: ButtonVariant::Solid,
+                        size: Size::Sm,
+                        onclick: move |_| editing.set(chosen()),
+                        "Edit selected"
+                    }
                     Button {
                         variant: ButtonVariant::Danger,
                         size: Size::Sm,
-                        onclick: move |_| confirm_selected(),
+                        onclick: move |_| {
+                            deleting.set(chosen().into_iter().map(|o| o.recipe).collect());
+                        },
                         "Delete selected"
                     }
                 }
@@ -346,7 +406,16 @@ pub fn Recipes() -> Element {
                 Some(Ok(_)) if view.get() == RecipeView::Cards && !visible.read().is_empty() => rsx! {
                     div { class: "mr-recipegrid", aria_live: "polite",
                         for overview in visible() {
-                            RecipeCard { key: "{overview.recipe.id}", overview }
+                            RecipeCard {
+                                key: "{overview.recipe.id}",
+                                selecting: selecting(),
+                                selected: selection.read().contains(&overview.recipe.id),
+                                on_toggle: {
+                                    let id = overview.recipe.id;
+                                    move |_| toggle(id)
+                                },
+                                overview,
+                            }
                         }
                     }
                 },
@@ -357,7 +426,8 @@ pub fn Recipes() -> Element {
                             rows: visible(),
                             empty: empty.to_string(),
                             selectable: true,
-                            on_select: move |v: Vec<usize>| selected_rows.set(v),
+                            selected: rows_of(&visible.read(), &selection.read()),
+                            on_select: move |rows: Vec<usize>| selection.set(ids_at(&visible.read(), &rows)),
                             on_row_click: open_row,
                         }
                     }

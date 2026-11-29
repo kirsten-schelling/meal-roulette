@@ -3,10 +3,11 @@ use crate::features::{
 };
 use domain::{
     cuisine::{CuisineEntry, NewCuisine},
+    field_change::FieldChange,
     protein::{NewProtein, ProteinEntry},
     recipe::{
-        InsertRecipe, NewRecipe, Recipe, RecipeDetail, RecipeOverview, RecipeWithIngredients,
-        UpdateRecipe,
+        BulkRecipeUpdate, InsertRecipe, NewRecipe, Recipe, RecipeDetail, RecipeOverview,
+        RecipeWithIngredients, UpdateRecipe,
     },
     recipe_ingredient::{NewRecipeIngredient, RecipeIngredient},
     tag::{TagEntry, TagRef},
@@ -149,11 +150,11 @@ async fn resolve_lookups(
     Ok((cuisine_id, protein_id))
 }
 
-async fn set_tags(
+/// The ids of `entries`, creating tags typed as new, each id once.
+async fn resolve_tags(
     conn: &mut PgConnection,
-    recipe_id: Uuid,
     entries: Vec<TagEntry>,
-) -> Result<(), sqlx::Error> {
+) -> Result<Vec<Uuid>, sqlx::Error> {
     let mut tag_ids = Vec::with_capacity(entries.len());
     for entry in entries {
         let id = tag::repository::resolve(&mut *conn, entry).await?;
@@ -161,6 +162,15 @@ async fn set_tags(
             tag_ids.push(id);
         }
     }
+    Ok(tag_ids)
+}
+
+async fn set_tags(
+    conn: &mut PgConnection,
+    recipe_id: Uuid,
+    entries: Vec<TagEntry>,
+) -> Result<(), sqlx::Error> {
+    let tag_ids = resolve_tags(&mut *conn, entries).await?;
     recipe_tag::repository::replace_for_recipe(conn, recipe_id, &tag_ids).await?;
     Ok(())
 }
@@ -329,6 +339,58 @@ pub async fn update(
     Ok(recipe)
 }
 
+/// Applies the same changes to every recipe in `ids` in one transaction, so either all
+/// of them change or none do. Returns how many recipes were found. Tags are removed
+/// before they are added, so a tag in both `remove_tags` and `add_tags` ends up added.
+pub async fn update_many(
+    pool: &PgPool,
+    ids: &[Uuid],
+    changes: BulkRecipeUpdate,
+) -> Result<u64, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    recipe_tag::repository::remove_from_recipes(&mut *tx, ids, &changes.remove_tags).await?;
+    let added = resolve_tags(&mut tx, changes.add_tags).await?;
+    recipe_tag::repository::add_to_recipes(&mut *tx, ids, &added).await?;
+
+    let cuisine = set_value(changes.cuisine_id);
+    let healthiness = set_value(changes.healthiness);
+    let changed = sqlx::query_scalar!(
+        r#"
+        UPDATE recipe
+        SET main_protein_id = COALESCE($2::uuid, main_protein_id),
+            difficulty = COALESCE($3::smallint, difficulty),
+            time_mins = COALESCE($4::smallint, time_mins),
+            servings = COALESCE($5::smallint, servings),
+            cuisine_id = CASE WHEN $6::bool THEN $7::uuid ELSE cuisine_id END,
+            healthiness = CASE WHEN $8::bool THEN $9::smallint ELSE healthiness END
+        WHERE id = ANY($1)
+        RETURNING id
+        "#,
+        ids,
+        set_value(changes.main_protein_id),
+        set_value(changes.difficulty),
+        set_value(changes.time_mins),
+        set_value(changes.servings),
+        cuisine.is_some(),
+        cuisine.flatten(),
+        healthiness.is_some(),
+        healthiness.flatten(),
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(changed.len() as u64)
+}
+
+/// `Some` when the change sets a value, so a column that can't be cleared keeps its own
+/// value through `COALESCE`.
+fn set_value<T>(change: FieldChange<T>) -> Option<T> {
+    match change {
+        FieldChange::Keep => None,
+        FieldChange::Set(value) => Some(value),
+    }
+}
+
 /// A new recipe under `title` with the same details, tags and ingredient lines as `id`.
 pub async fn copy(pool: &PgPool, id: Uuid, title: &str) -> Result<Recipe, sqlx::Error> {
     let mut tx = pool.begin().await?;
@@ -483,5 +545,185 @@ mod tests {
             (fixed.min_gap_weeks, fixed.max_gap_weeks),
             (Some(2), Some(8))
         );
+    }
+
+    fn recipe_called(title: &str, protein_id: Uuid, tags: &[&str]) -> NewRecipe {
+        NewRecipe {
+            title: title.to_string(),
+            protein: ProteinEntry::Existing(protein_id),
+            tags: tags.iter().map(|t| TagEntry::New(t.to_string())).collect(),
+            ..new_recipe(None, None)
+        }
+    }
+
+    fn no_changes() -> BulkRecipeUpdate {
+        BulkRecipeUpdate {
+            main_protein_id: FieldChange::Keep,
+            cuisine_id: FieldChange::Keep,
+            difficulty: FieldChange::Keep,
+            time_mins: FieldChange::Keep,
+            servings: FieldChange::Keep,
+            healthiness: FieldChange::Keep,
+            add_tags: Vec::new(),
+            remove_tags: Vec::new(),
+        }
+    }
+
+    async fn tag_names(pool: &PgPool, id: Uuid) -> Vec<String> {
+        get_detail(pool, id)
+            .await
+            .unwrap()
+            .overview
+            .tags
+            .into_iter()
+            .map(|t| t.name)
+            .collect()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_bulk_edit_changes_only_the_fields_it_sets(pool: PgPool) {
+        let beef = protein::repository::create(
+            &pool,
+            NewProtein {
+                household_id: None,
+                name: "Beef".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+        let chicken = protein::repository::create(
+            &pool,
+            NewProtein {
+                household_id: None,
+                name: "Chicken".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+        let pasta = NewRecipe {
+            difficulty: 1,
+            time_mins: 15,
+            healthiness: Some(4),
+            ..recipe_called("Pasta", beef.id, &[])
+        };
+        let stew = NewRecipe {
+            difficulty: 4,
+            time_mins: 90,
+            healthiness: Some(4),
+            ..recipe_called("Stew", beef.id, &[])
+        };
+        let pasta = create_with_ingredients(&pool, pasta).await.unwrap().recipe;
+        let stew = create_with_ingredients(&pool, stew).await.unwrap().recipe;
+
+        let changes = BulkRecipeUpdate {
+            main_protein_id: FieldChange::Set(chicken.id),
+            servings: FieldChange::Set(6),
+            healthiness: FieldChange::Set(None),
+            ..no_changes()
+        };
+        let changed = update_many(&pool, &[pasta.id, stew.id], changes)
+            .await
+            .unwrap();
+
+        assert_eq!(changed, 2);
+        let pasta = get(&pool, pasta.id).await.unwrap();
+        let stew = get(&pool, stew.id).await.unwrap();
+        assert_eq!(
+            (pasta.main_protein_id, pasta.servings, pasta.healthiness),
+            (Some(chicken.id), 6, None)
+        );
+        assert_eq!((pasta.difficulty, pasta.time_mins), (1, 15));
+        assert_eq!(
+            (stew.main_protein_id, stew.servings, stew.healthiness),
+            (Some(chicken.id), 6, None)
+        );
+        assert_eq!((stew.difficulty, stew.time_mins), (4, 90));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_bulk_edit_adds_and_removes_tags_and_keeps_the_others(pool: PgPool) {
+        let beef = protein::repository::create(
+            &pool,
+            NewProtein {
+                household_id: None,
+                name: "Beef".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+        let pasta =
+            create_with_ingredients(&pool, recipe_called("Pasta", beef.id, &["Quick", "Spicy"]))
+                .await
+                .unwrap()
+                .recipe;
+        let stew =
+            create_with_ingredients(&pool, recipe_called("Stew", beef.id, &["Quick", "Veggie"]))
+                .await
+                .unwrap()
+                .recipe;
+        let quick = get_detail(&pool, pasta.id)
+            .await
+            .unwrap()
+            .overview
+            .tags
+            .into_iter()
+            .find(|t| t.name == "Quick")
+            .unwrap()
+            .id;
+
+        let changes = BulkRecipeUpdate {
+            remove_tags: vec![quick],
+            add_tags: vec![
+                TagEntry::New("Family".to_string()),
+                TagEntry::New("spicy".to_string()),
+            ],
+            ..no_changes()
+        };
+        update_many(&pool, &[pasta.id, stew.id], changes)
+            .await
+            .unwrap();
+
+        assert_eq!(tag_names(&pool, pasta.id).await, ["Family", "Spicy"]);
+        assert_eq!(
+            tag_names(&pool, stew.id).await,
+            ["Family", "Spicy", "Veggie"]
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_refused_bulk_edit_changes_nothing_until_it_is_fixed(pool: PgPool) {
+        let beef = protein::repository::create(
+            &pool,
+            NewProtein {
+                household_id: None,
+                name: "Beef".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+        let pasta = create_with_ingredients(&pool, recipe_called("Pasta", beef.id, &["Quick"]))
+            .await
+            .unwrap()
+            .recipe;
+        let quick = get_detail(&pool, pasta.id).await.unwrap().overview.tags[0].id;
+        let bulk = |time_mins| BulkRecipeUpdate {
+            remove_tags: vec![quick],
+            add_tags: vec![TagEntry::New("Family".to_string())],
+            time_mins: FieldChange::Set(time_mins),
+            ..no_changes()
+        };
+
+        let refused = update_many(&pool, &[pasta.id], bulk(0)).await.unwrap_err();
+        assert_eq!(
+            AppError::from(refused).to_string(),
+            "Time must be at least 1 minute."
+        );
+        assert_eq!(tag_names(&pool, pasta.id).await, ["Quick"]);
+        assert_eq!(get(&pool, pasta.id).await.unwrap().time_mins, 20);
+
+        let changed = update_many(&pool, &[pasta.id], bulk(30)).await.unwrap();
+        assert_eq!(changed, 1);
+        assert_eq!(tag_names(&pool, pasta.id).await, ["Family"]);
+        assert_eq!(get(&pool, pasta.id).await.unwrap().time_mins, 30);
     }
 }

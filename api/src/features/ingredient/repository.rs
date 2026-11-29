@@ -1,8 +1,9 @@
 use crate::features::unit;
 use crate::references::{to_references, ReferenceRow};
+use domain::field_change::FieldChange;
 use domain::ingredient::{
-    BulkIngredientUpdate, FieldChange, Ingredient, IngredientEntry, InsertIngredient,
-    NewIngredient, UpdateIngredient,
+    BulkIngredientUpdate, Ingredient, IngredientEntry, InsertIngredient, NewIngredient,
+    UpdateIngredient,
 };
 use domain::usage::{Reference, ReferenceKind};
 use sqlx::{PgConnection, PgPool};
