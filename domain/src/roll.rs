@@ -251,6 +251,8 @@ pub struct RollPreview {
     pub seed: i64,
     pub meals: Vec<PreviewMeal>,
     pub unmet: Vec<UnmetRule>,
+    /// Recipes due by their maximum gap that this roll left out.
+    pub left_out_due: Vec<String>,
 }
 
 /// Incoming body for `POST /roll/preview/reroll`: replace the dinner on roll day
@@ -269,6 +271,8 @@ pub struct RerollPreviewRequest {
 pub struct RerollPreview {
     pub meal: PreviewMeal,
     pub unmet: Vec<UnmetRule>,
+    /// Recipes due by their maximum gap that this roll left out.
+    pub left_out_due: Vec<String>,
 }
 
 /// Incoming body for `POST /roll/keep`: store a previewed roll as a plan.

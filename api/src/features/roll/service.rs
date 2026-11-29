@@ -67,7 +67,7 @@ async fn solve(pool: &PgPool, request: &RollRequest) -> Result<Rolled, AppError>
     let num_days = check_num_days(usize::from(request.num_days))?;
     check_day_limits(request.constraints.day_limits.as_ref())?;
     let recipes = recipe::repository::list(pool).await?;
-    let grid = Grid::build(pool, &recipes, &request.constraints).await?;
+    let grid = Grid::build(pool, &recipes, &request.constraints, num_days).await?;
     let seed = request.seed.unwrap_or_else(fresh_seed);
     let pinned = pinned_days(&recipes, &request.pinned, num_days)?;
     let open_days: Vec<usize> = (0..num_days)
@@ -264,6 +264,7 @@ pub async fn preview_roll(pool: &PgPool, request: RollRequest) -> Result<RollPre
         seed: rolled.seed,
         meals,
         unmet: rolled.unmet(),
+        left_out_due: rolled.grid.due_left_out(&rolled.recipes, &rolled.picks),
     })
 }
 
@@ -375,15 +376,16 @@ pub async fn reroll(pool: &PgPool, planned_meal_id: Uuid) -> Result<PlannedMealD
     refuse_if_cooked(pool, planned_meal_id).await?;
     let meal = planned_meal::repository::get_detail(pool, planned_meal_id).await?;
     let plan = meal_plan::repository::get(pool, meal.meal_plan_id).await?;
-    let kept: HashSet<Uuid> = planned_meal::repository::list_detail(pool, plan.id)
-        .await?
+    let meals = planned_meal::repository::list_detail(pool, plan.id).await?;
+    let num_days = meals.len();
+    let kept: HashSet<Uuid> = meals
         .into_iter()
         .filter(|other| other.id != meal.id)
         .map(|other| other.recipe_id)
         .collect();
 
     let recipes = recipe::repository::list(pool).await?;
-    let grid = Grid::build(pool, &recipes, &plan.constraints).await?;
+    let grid = Grid::build(pool, &recipes, &plan.constraints, num_days).await?;
     let day = usize::try_from(meal.day_index - 1).unwrap_or(0);
     let replacement = pick_open_days(
         &grid,
@@ -427,7 +429,13 @@ pub async fn reroll_preview(
         .map(|(_, &id)| id)
         .collect();
     let recipes = recipe::repository::list(pool).await?;
-    let grid = Grid::build(pool, &recipes, &request.constraints).await?;
+    let grid = Grid::build(
+        pool,
+        &recipes,
+        &request.constraints,
+        request.recipe_ids.len(),
+    )
+    .await?;
     let replacement = pick_open_days(
         &grid,
         &recipes,
@@ -461,6 +469,7 @@ pub async fn reroll_preview(
     Ok(RerollPreview {
         meal,
         unmet: grid.unmet(&grid.achieved(&picks)),
+        left_out_due: grid.due_left_out(&recipes, &picks),
     })
 }
 
@@ -468,12 +477,13 @@ pub async fn reroll_preview(
 /// rules out and that some day of the roll accepts.
 pub async fn fit_count(pool: &PgPool, request: FitRequest) -> Result<FitCount, AppError> {
     let recipes = recipe::repository::list(pool).await?;
-    let grid = Grid::build(pool, &recipes, &request.constraints).await?;
+    let num_days = usize::from(request.num_days).max(1);
+    let grid = Grid::build(pool, &recipes, &request.constraints, num_days).await?;
     let fitting = fitting_rows(
         &grid.rows,
         &grid.requirements(),
         request.constraints.day_limits.as_ref(),
-        usize::from(request.num_days).max(1),
+        num_days,
     );
     Ok(FitCount {
         fitting: u32::try_from(fitting).unwrap_or(u32::MAX),
@@ -591,6 +601,8 @@ struct Grid {
     gaps: Vec<Requirement>,
     /// The 0/1 "inside its minimum gap" column, once gaps are added.
     min_gap_column: Option<usize>,
+    /// The 0/1 "due by the roll's last day" column, once gaps are added.
+    due_column: Option<usize>,
 }
 
 impl Grid {
@@ -598,6 +610,7 @@ impl Grid {
         pool: &PgPool,
         recipes: &[Recipe],
         constraints: &RollConstraints,
+        num_days: usize,
     ) -> Result<Grid, AppError> {
         let ingredient_ids: Vec<Uuid> = constraints.ingredients.iter().map(|r| r.id).collect();
         let uses: HashSet<(Uuid, Uuid)> =
@@ -613,7 +626,7 @@ impl Grid {
             .map(|link| (link.recipe_id, link.tag_id))
             .collect();
         let mut grid = Grid::new(recipes, &uses, &tagged, constraints);
-        grid.add_cook_gaps(recipes, &CookHistory::load(pool).await?);
+        grid.add_cook_gaps(recipes, &CookHistory::load(pool, num_days).await?);
         Ok(grid)
     }
 
@@ -709,22 +722,24 @@ impl Grid {
             rules,
             gaps: Vec::new(),
             min_gap_column: None,
+            due_column: None,
         }
     }
 
-    /// Appends an "inside its minimum gap" and an "overdue" column after every
-    /// rule's column. Keeping recently cooked recipes out ranks above every
-    /// preference the Roll page sends; pulling overdue ones in ranks below all
-    /// of them.
+    /// Appends an "inside its minimum gap" and a "due by the roll's last day"
+    /// column after every rule's column. Keeping recently cooked recipes out
+    /// ranks above every preference the Roll page sends; pulling due ones in
+    /// ranks below all of them.
     fn add_cook_gaps(&mut self, recipes: &[Recipe], history: &CookHistory) {
         let min_gap = self.rows.first().map_or(0, Vec::len);
-        let overdue = min_gap + 1;
+        let due = min_gap + 1;
         for (row, recipe) in self.rows.iter_mut().zip(recipes) {
-            row.push(i32::from(history.within_min_gap(recipe)));
-            row.push(i32::from(history.overdue(recipe)));
+            let recent = history.within_min_gap(recipe);
+            row.push(i32::from(recent));
+            row.push(i32::from(!recent && history.due(recipe)));
         }
         let flagged = |column: usize| self.rows.iter().filter(|row| row[column] == 1).count();
-        let (recent, due) = (flagged(min_gap), flagged(overdue));
+        let (recent, due_count) = (flagged(min_gap), flagged(due));
         if recent > 0 {
             self.gaps.push(Requirement {
                 attribute: min_gap,
@@ -735,23 +750,37 @@ impl Grid {
                 importance: solver::Importance::High,
             });
         }
-        if due > 0 {
+        if due_count > 0 {
             self.gaps.push(Requirement {
-                attribute: overdue,
+                attribute: due,
                 low: 1,
                 high: 1,
-                at_least: u32::try_from(due).unwrap_or(u32::MAX),
+                at_least: u32::try_from(due_count).unwrap_or(u32::MAX),
                 at_most: None,
                 importance: solver::Importance::Low,
             });
         }
         self.min_gap_column = Some(min_gap);
+        self.due_column = Some(due);
     }
 
     /// Whether the recipe at `index` was cooked inside its minimum gap.
     fn within_min_gap(&self, index: usize) -> bool {
         self.min_gap_column
             .is_some_and(|column| self.rows[index][column] == 1)
+    }
+
+    /// The titles of the recipes due by the roll's last day that `picks` leave out.
+    fn due_left_out(&self, recipes: &[Recipe], picks: &[usize]) -> Vec<String> {
+        let Some(column) = self.due_column else {
+            return Vec::new();
+        };
+        recipes
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| self.rows[i][column] == 1 && !picks.contains(&i))
+            .map(|(_, r)| r.title.clone())
+            .collect()
     }
 
     fn requirements(&self) -> Vec<Requirement> {
@@ -852,22 +881,28 @@ impl Codes {
     }
 }
 
-/// When each recipe was last cooked, and the day gaps are counted up to.
+/// When each recipe was last cooked, the day gaps are counted up to, and the
+/// last day the roll covers.
 struct CookHistory {
     last_cooked: HashMap<Uuid, Date>,
     today: Date,
+    last_day: Date,
 }
 
 impl CookHistory {
-    async fn load(pool: &PgPool) -> Result<CookHistory, AppError> {
+    /// A roll carries no dates, so its dinners are taken as the `num_days`
+    /// days after today.
+    async fn load(pool: &PgPool, num_days: usize) -> Result<CookHistory, AppError> {
         let last_cooked = cook_log::repository::last_cooks(pool)
             .await?
             .into_iter()
             .map(|cook| (cook.recipe_id, cook.cooked_on))
             .collect();
+        let today = OffsetDateTime::now_utc().date();
         Ok(CookHistory {
             last_cooked,
-            today: OffsetDateTime::now_utc().date(),
+            today,
+            last_day: today + Duration::days(num_days as i64),
         })
     }
 
@@ -885,12 +920,17 @@ impl CookHistory {
         }
     }
 
-    /// A recipe never cooked is not overdue: the pull starts after its first
-    /// logged cook, so setting a gap changes no roll until then.
-    fn overdue(&self, recipe: &Recipe) -> bool {
+    /// Due when its maximum gap ends by the roll's last day. A recipe never
+    /// cooked counts from the day it was added, so a gap set on it still pulls
+    /// it in.
+    fn due(&self, recipe: &Recipe) -> bool {
         recipe.max_gap_weeks.is_some_and(|weeks| {
-            self.days_since(recipe)
-                .is_some_and(|days| days >= i64::from(weeks) * 7)
+            let since = self
+                .last_cooked
+                .get(&recipe.id)
+                .copied()
+                .unwrap_or_else(|| recipe.created_at.date());
+            (self.last_day - since).whole_days() >= i64::from(weeks) * 7
         })
     }
 }
@@ -1708,6 +1748,10 @@ mod tests {
     }
 
     fn history(cooks: &[(&Recipe, i64)]) -> CookHistory {
+        history_over(7, cooks)
+    }
+
+    fn history_over(roll_days: i64, cooks: &[(&Recipe, i64)]) -> CookHistory {
         let today = time::macros::date!(2026 - 11 - 15);
         CookHistory {
             last_cooked: cooks
@@ -1715,6 +1759,7 @@ mod tests {
                 .map(|&(recipe, days_ago)| (recipe.id, today - Duration::days(days_ago)))
                 .collect(),
             today,
+            last_day: today + Duration::days(roll_days),
         }
     }
 
@@ -1750,14 +1795,81 @@ mod tests {
     }
 
     #[test]
-    fn a_recipe_is_overdue_only_after_its_first_logged_cook() {
+    fn a_recipe_falls_due_when_its_maximum_gap_ends_by_the_rolls_last_day() {
+        let one_week = gapped(None, Some(1));
+        assert!(history_over(7, &[(&one_week, 3)]).due(&one_week));
+        assert!(history_over(7, &[(&one_week, 0)]).due(&one_week));
+        assert!(!history_over(6, &[(&one_week, 0)]).due(&one_week));
+
         let two_weeks = gapped(None, Some(2));
-        assert!(!history(&[]).overdue(&two_weeks));
-        assert!(!history(&[(&two_weeks, 13)]).overdue(&two_weeks));
-        assert!(history(&[(&two_weeks, 14)]).overdue(&two_weeks));
+        assert!(history_over(1, &[(&two_weeks, 13)]).due(&two_weeks));
+        assert!(!history_over(1, &[(&two_weeks, 12)]).due(&two_weeks));
 
         let unlimited = gapped(None, None);
-        assert!(!history(&[(&unlimited, 30)]).overdue(&unlimited));
+        assert!(!history(&[(&unlimited, 30)]).due(&unlimited));
+    }
+
+    #[test]
+    fn a_never_cooked_recipe_counts_its_maximum_gap_from_when_it_was_added() {
+        let added_ten_days_ago = Recipe {
+            created_at: time::macros::date!(2026 - 11 - 05).midnight().assume_utc(),
+            ..gapped(None, Some(1))
+        };
+        let added_yesterday = Recipe {
+            created_at: time::macros::date!(2026 - 11 - 14).midnight().assume_utc(),
+            ..gapped(None, Some(2))
+        };
+        let never_cooked = history(&[]);
+        assert!(never_cooked.due(&added_ten_days_ago));
+        assert!(!never_cooked.due(&added_yesterday));
+    }
+
+    #[test]
+    fn a_recipe_due_inside_the_week_is_pulled_into_it() {
+        let mut recipes: Vec<Recipe> = (0..20).map(|_| gapped(None, None)).collect();
+        recipes[0].max_gap_weeks = Some(1);
+        let grid = gapped_grid(&recipes, &history(&[(&recipes[0], 3)]));
+        assert_eq!(grid.rows[0][grid.due_column.unwrap()], 1);
+        for seed in 0..40 {
+            let picks = solve(&grid, 7, seed).unwrap().picks;
+            assert!(picks.contains(&0), "seed {seed}: {picks:?}");
+        }
+    }
+
+    #[test]
+    fn a_recipe_inside_its_minimum_gap_is_not_due() {
+        let recipes = vec![gapped(Some(1), Some(1))];
+        let grid = gapped_grid(&recipes, &history_over(7, &[(&recipes[0], 3)]));
+        assert_eq!(grid.rows[0][grid.due_column.unwrap()], 0);
+        assert!(grid.due_left_out(&recipes, &[]).is_empty());
+    }
+
+    #[test]
+    fn due_recipes_a_must_rule_keeps_out_are_named() {
+        let beef = Uuid::now_v7();
+        let mut recipes = plain_recipes(6);
+        recipes.insert(
+            0,
+            Recipe {
+                title: "Smash burgers".to_string(),
+                max_gap_weeks: Some(1),
+                ..recipe(Uuid::now_v7(), beef, 2)
+            },
+        );
+        let constraints = RollConstraints {
+            proteins: vec![rule(beef, 0, Bound::AtMost, Importance::Required)],
+            ..RollConstraints::default()
+        };
+        let mut grid = Grid::new(&recipes, &HashSet::new(), &HashSet::new(), &constraints);
+        grid.add_cook_gaps(&recipes, &history(&[(&recipes[0], 10)]));
+
+        let picks = solve(&grid, 3, 1).unwrap().picks;
+        assert!(!picks.contains(&0));
+        assert_eq!(
+            grid.due_left_out(&recipes, &picks),
+            vec!["Smash burgers".to_string()]
+        );
+        assert!(grid.due_left_out(&recipes, &[0]).is_empty());
     }
 
     #[test]

@@ -23,7 +23,8 @@ pub struct Recipe {
     pub healthiness: Option<i16>,
     /// Weeks to wait after a cook before the roller picks it again. `None` = no wait.
     pub min_gap_weeks: Option<i16>,
-    /// Weeks after a cook by which the roller pulls it back in. `None` = never pulled.
+    /// Weeks after its last cook (or, never cooked, after it was added) by which
+    /// the roller pulls it in. `None` = never pulled.
     pub max_gap_weeks: Option<i16>,
     pub main_protein_id: Option<Uuid>,
     pub cuisine_id: Option<Uuid>,
