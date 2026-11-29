@@ -2,6 +2,7 @@ pub mod date_format;
 
 pub mod cook_log;
 pub mod cuisine;
+pub mod field_change;
 pub mod household;
 pub mod housekeeping;
 pub mod ingredient;

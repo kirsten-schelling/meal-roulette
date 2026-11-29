@@ -1910,6 +1910,7 @@ button.mr-chip--active::before {
     border-radius: var(--mr-radius); animation: none;
   }
   .mr-bulkbar .mr-btn { min-height: 44px; }
+  .mr-table__check { width: 1.375rem; height: 1.375rem; }
   .mr-sleepbar .mr-input.mr-sleepbar__weeks { min-height: 44px; }
 }
 /* Empty states with an action, and the first-run guide card. */
@@ -1978,6 +1979,17 @@ button.mr-chip--active::before {
 .mr-recipecard__link::after { content: ""; position: absolute; inset: 0; }
 .mr-recipecard__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mr-space-2); }
 .mr-recipecard__time { font-size: var(--mr-text-sm); color: var(--mr-text-muted); font-variant-numeric: tabular-nums; }
+.mr-recipecard--selecting { cursor: pointer; user-select: none; }
+.mr-recipecard--selected, .mr-recipecard--selected:hover {
+  border-color: var(--mr-accent); box-shadow: 0 0 0 2px var(--mr-accent);
+}
+.mr-recipecard__tick {
+  position: absolute; top: var(--mr-space-3); right: var(--mr-space-3);
+  display: grid; place-items: center; width: 1.75rem; height: 1.75rem;
+  border: 2px solid var(--mr-border); border-radius: 50%;
+  background: var(--mr-surface); color: var(--mr-accent-contrast); font-size: var(--mr-icon-md);
+}
+.mr-recipecard--selected .mr-recipecard__tick { background: var(--mr-accent); border-color: var(--mr-accent); }
 
 /* recipe: cook mode */
 .mr-cook {

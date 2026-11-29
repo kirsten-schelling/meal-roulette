@@ -42,7 +42,8 @@ pub fn TagPicker(
     label: Option<String>,
     options: Vec<ComboOption>,
     mut selected: Signal<Vec<TagChoice>>,
-    on_manage: EventHandler<()>,
+    #[props(default = true)] can_create: bool,
+    on_manage: Option<EventHandler<()>>,
 ) -> Element {
     let mut picker = use_signal(Picker::default);
 
@@ -72,11 +73,16 @@ pub fn TagPicker(
         div { class: "mr-tagpicker",
             Combobox {
                 label: label.clone(),
-                placeholder: "Add a tag, or type a new one and press Enter…".to_string(),
+                placeholder: if can_create {
+                    "Add a tag, or type a new one and press Enter…".to_string()
+                } else {
+                    "Pick a tag…".to_string()
+                },
                 options: available,
                 picker,
-                manage_label: "Manage tags…".to_string(),
-                on_manage: move |_| on_manage.call(()),
+                can_create,
+                manage_label: on_manage.is_some().then(|| "Manage tags…".to_string()),
+                on_manage,
             }
             if !chosen.is_empty() {
                 div { class: "mr-tagpicker__chips",

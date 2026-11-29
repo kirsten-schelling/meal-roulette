@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::field_change::FieldChange;
 use crate::unit::UnitEntry;
 
 #[derive(Debug, Serialize, Clone, PartialEq, Deserialize)]
@@ -51,13 +52,6 @@ pub struct UpdateIngredient {
     pub unit: Option<UnitEntry>,
     #[serde(default)]
     pub shopping_category_id: Option<Uuid>,
-}
-
-/// One field of a bulk edit: left as each ingredient has it, or set on all of them.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
-pub enum FieldChange<T> {
-    Keep,
-    Set(T),
 }
 
 /// What a bulk edit changes on every chosen ingredient. The name is never bulk edited.

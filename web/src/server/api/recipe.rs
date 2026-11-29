@@ -1,5 +1,7 @@
 use dioxus::prelude::*;
-use domain::recipe::{NewRecipe, Recipe, RecipeDetail, RecipeOverview, UpdateRecipe};
+use domain::recipe::{
+    BulkRecipeUpdate, NewRecipe, Recipe, RecipeDetail, RecipeOverview, UpdateRecipe,
+};
 use domain::recipe_import::RecipeImport;
 use domain::recipe_ingredient::{RecipeIngredient, RecipeIngredientEntry, UpdateRecipeIngredient};
 use uuid::Uuid;
@@ -54,6 +56,21 @@ pub async fn update_recipe(id: Uuid, recipe: UpdateRecipe) -> Result<Recipe, Ser
 
     let state = app_state()?;
     repository::update(&state.db, id, recipe)
+        .await
+        .map_err(server_fn_error)
+}
+
+/// Applies the same changes to every recipe in `ids`; returns how many were changed.
+#[server]
+pub async fn update_recipes(
+    ids: Vec<Uuid>,
+    changes: BulkRecipeUpdate,
+) -> Result<u64, ServerFnError> {
+    use crate::server::{app_state, server_fn_error};
+    use api::features::recipe::repository;
+
+    let state = app_state()?;
+    repository::update_many(&state.db, &ids, changes)
         .await
         .map_err(server_fn_error)
 }
