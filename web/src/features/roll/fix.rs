@@ -78,13 +78,15 @@ impl RollSettings {
     }
 
     /// The preferences a roll fell short of, each in a sentence, then each
-    /// dinner cooked more recently than its gap allows. A shortfall of a
+    /// dinner cooked more recently than its gap allows, then the recipes due by
+    /// their maximum gap that the roll left out. A shortfall of a
     /// minimum (at least, or exactly) can be met by a new recipe; an excess of a maximum only by
     /// swapping a dinner.
     pub fn unmet_notes(
         &self,
         unmet: &[UnmetRule],
         meals: &[PreviewMeal],
+        left_out_due: &[String],
         ingredients: &[Ingredient],
     ) -> Vec<UnmetNote> {
         let sentences = self.unmet_sentences(unmet);
@@ -110,6 +112,19 @@ impl RollSettings {
                     fix: None,
                 }),
         );
+        if !left_out_due.is_empty() {
+            let shown = left_out_due.len().min(3);
+            let mut titles = left_out_due[..shown].join(", ");
+            if shown < left_out_due.len() {
+                titles.push_str(&format!(" and {} more", left_out_due.len() - shown));
+            }
+            notes.push(UnmetNote {
+                sentence: format!(
+                    "Due by their How often setting but left out of this roll: {titles}."
+                ),
+                fix: None,
+            });
+        }
         notes
     }
 
@@ -188,6 +203,28 @@ mod tests {
     }
 
     #[test]
+    fn due_recipes_left_out_share_one_note_without_a_fix() {
+        let titles = ["Smash burgers", "Curry"].map(String::from);
+        let notes = RollSettings::default().unmet_notes(&[], &[], &titles, &[]);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].sentence.ends_with(": Smash burgers, Curry."));
+        assert_eq!(notes[0].fix, None);
+        assert!(RollSettings::default()
+            .unmet_notes(&[], &[], &[], &[])
+            .is_empty());
+    }
+
+    #[test]
+    fn more_than_three_due_recipes_left_out_are_counted_after_the_first_three() {
+        let titles = ["Smash burgers", "Curry", "Dal", "Ramen", "Tacos"].map(String::from);
+        let notes = RollSettings::default().unmet_notes(&[], &[], &titles, &[]);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0]
+            .sentence
+            .ends_with(": Smash burgers, Curry, Dal and 2 more."));
+    }
+
+    #[test]
     fn a_failed_roll_offers_to_loosen_every_must_rule_and_to_add_a_recipe() {
         let settings = RollSettings {
             proteins: vec![
@@ -244,7 +281,8 @@ mod tests {
             proteins: vec![beef.clone()],
             ..RollSettings::default()
         };
-        let notes = settings.unmet_notes(&[unmet(RuleFamily::Protein, Bound::AtLeast)], &[], &[]);
+        let notes =
+            settings.unmet_notes(&[unmet(RuleFamily::Protein, Bound::AtLeast)], &[], &[], &[]);
         let Some(Fix::AddRecipe(seed)) = &notes[0].fix else {
             panic!("expected an add-recipe fix");
         };
@@ -258,7 +296,8 @@ mod tests {
             proteins: vec![lookup("Beef", Importance::Medium)],
             ..RollSettings::default()
         };
-        let notes = settings.unmet_notes(&[unmet(RuleFamily::Protein, Bound::AtMost)], &[], &[]);
+        let notes =
+            settings.unmet_notes(&[unmet(RuleFamily::Protein, Bound::AtMost)], &[], &[], &[]);
         assert_eq!(notes[0].fix, None);
     }
 
@@ -273,8 +312,12 @@ mod tests {
             }],
             ..RollSettings::default()
         };
-        let notes =
-            settings.unmet_notes(&[unmet(RuleFamily::Difficulty, Bound::AtLeast)], &[], &[]);
+        let notes = settings.unmet_notes(
+            &[unmet(RuleFamily::Difficulty, Bound::AtLeast)],
+            &[],
+            &[],
+            &[],
+        );
         let Some(Fix::AddRecipe(seed)) = &notes[0].fix else {
             panic!("expected an add-recipe fix");
         };
@@ -293,7 +336,7 @@ mod tests {
             within_min_gap,
         };
         let meals = [meal("Pasta", true), meal("Curry", false)];
-        let notes = RollSettings::default().unmet_notes(&[], &meals, &[]);
+        let notes = RollSettings::default().unmet_notes(&[], &meals, &[], &[]);
         assert_eq!(notes.len(), 1);
         assert!(notes[0].sentence.starts_with("Pasta"));
         assert_eq!(notes[0].fix, None);
@@ -306,7 +349,7 @@ mod tests {
             tags: vec![vegan.clone()],
             ..RollSettings::default()
         };
-        let notes = settings.unmet_notes(&[unmet(RuleFamily::Tag, Bound::AtLeast)], &[], &[]);
+        let notes = settings.unmet_notes(&[unmet(RuleFamily::Tag, Bound::AtLeast)], &[], &[], &[]);
         let Some(Fix::AddRecipe(seed)) = &notes[0].fix else {
             panic!("expected an add-recipe fix");
         };
@@ -327,7 +370,7 @@ mod tests {
             ..RollSettings::default()
         };
         let short = unmet(RuleFamily::Protein, Bound::Exactly);
-        let notes = settings.unmet_notes(&[short], &[], &[]);
+        let notes = settings.unmet_notes(&[short], &[], &[], &[]);
         assert!(matches!(notes[0].fix, Some(Fix::AddRecipe(_))));
     }
 
@@ -341,7 +384,7 @@ mod tests {
             got: 3,
             ..unmet(RuleFamily::Protein, Bound::Exactly)
         };
-        let notes = settings.unmet_notes(&[over], &[], &[]);
+        let notes = settings.unmet_notes(&[over], &[], &[], &[]);
         assert_eq!(notes[0].fix, None);
     }
 
@@ -363,7 +406,7 @@ mod tests {
             tags: vec![lookup("Vegan", Importance::Medium)],
             ..RollSettings::default()
         };
-        let notes = settings.unmet_notes(&[unmet(RuleFamily::Tag, Bound::AtLeast)], &[], &[]);
+        let notes = settings.unmet_notes(&[unmet(RuleFamily::Tag, Bound::AtLeast)], &[], &[], &[]);
         assert_eq!(notes[0].sentence, "Vegan: wanted at least 2, got 1.");
     }
 }
