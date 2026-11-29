@@ -7,7 +7,8 @@ use crate::features::shopping_list::hooks::use_shopping_categories::use_shopping
 use crate::features::unit::hooks::use_unit::use_get_units;
 use crate::models::error_message;
 use dioxus::prelude::*;
-use domain::ingredient::{BulkIngredientUpdate, FieldChange};
+use domain::field_change::FieldChange;
+use domain::ingredient::BulkIngredientUpdate;
 use uuid::Uuid;
 
 /// The select value meaning "leave each ingredient as it is".

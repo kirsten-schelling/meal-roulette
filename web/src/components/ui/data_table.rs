@@ -94,8 +94,10 @@ impl<T> PartialEq for Column<T> {
 /// nothing about the row type — swap in `Ingredient`, `PlannedMeal`, … unchanged.
 ///
 /// `selectable` adds a leading checkbox column (with select-all in the header).
-/// Selection is by row index and lives inside the table; `on_select` reports
-/// the sorted index set after every change.
+/// Selection is by row index; `on_select` reports the sorted index set after every
+/// change. Without `selected` the table keeps the selection itself and clears it when
+/// `rows` change. With `selected` the caller owns it: the table shows those rows as
+/// ticked and only reports changes.
 ///
 /// `on_row_click` makes each row a link-like target (click, or Enter when focused) and
 /// reports the row's index.
@@ -107,27 +109,36 @@ pub fn DataTable<T: Clone + PartialEq + 'static>(
     #[props(default = "Nothing to show yet.".to_string())]
     empty: String,
     #[props(default)] selectable: bool,
+    selected: Option<Vec<usize>>,
     on_select: Option<EventHandler<Vec<usize>>>,
     on_row_click: Option<EventHandler<usize>>,
 ) -> Element {
-    let mut selected = use_signal(HashSet::<usize>::new);
+    let mut own = use_signal(HashSet::<usize>::new);
+    let controlled = selected.is_some();
+    let ticked: Rc<HashSet<usize>> = Rc::new(match &selected {
+        Some(ticks) => ticks.iter().copied().collect(),
+        None => own.read().clone(),
+    });
 
     let row_count = rows.len();
     let col_count = columns.len() + usize::from(selectable);
-    let all_selected = selectable && row_count > 0 && selected.read().len() == row_count;
+    let all_selected = selectable && row_count > 0 && ticked.len() == row_count;
 
-    let notify = move || {
+    let mut change = move |next: HashSet<usize>| {
+        let mut v: Vec<usize> = next.iter().copied().collect();
+        v.sort_unstable();
+        if !controlled {
+            own.set(next);
+        }
         if let Some(cb) = &on_select {
-            let mut v: Vec<usize> = selected.read().iter().copied().collect();
-            v.sort_unstable();
             cb.call(v);
         }
     };
 
     // Selection is by index, so it only means something for the rows it was made on.
     use_effect(use_reactive(&rows, move |_| {
-        if !selected.peek().is_empty() {
-            selected.write().clear();
+        if !controlled && !own.peek().is_empty() {
+            own.write().clear();
             if let Some(cb) = &on_select {
                 cb.call(Vec::new());
             }
@@ -147,12 +158,11 @@ pub fn DataTable<T: Clone + PartialEq + 'static>(
                                     checked: all_selected,
                                     aria_label: "Select all rows",
                                     onchange: move |_| {
-                                        if selected.read().len() == row_count {
-                                            selected.write().clear();
+                                        change(if all_selected {
+                                            HashSet::new()
                                         } else {
-                                            *selected.write() = (0..row_count).collect();
-                                        }
-                                        notify();
+                                            (0..row_count).collect()
+                                        });
                                     },
                                 }
                             }
@@ -177,7 +187,7 @@ pub fn DataTable<T: Clone + PartialEq + 'static>(
                                 key: "{i}",
                                 class: if on_row_click.is_some() { "mr-table__row--link" },
                                 tabindex: if on_row_click.is_some() { "0" },
-                                aria_selected: selectable.then(|| selected.read().contains(&i).to_string()),
+                                aria_selected: selectable.then(|| ticked.contains(&i).to_string()),
                                 onclick: move |_| {
                                     if let Some(cb) = &on_row_click {
                                         cb.call(i);
@@ -198,16 +208,17 @@ pub fn DataTable<T: Clone + PartialEq + 'static>(
                                         input {
                                             class: "mr-table__check",
                                             r#type: "checkbox",
-                                            checked: selected.read().contains(&i),
+                                            checked: ticked.contains(&i),
                                             aria_label: "Select row",
-                                            onchange: move |_| {
-                                                {
-                                                    let mut s = selected.write();
-                                                    if !s.remove(&i) {
-                                                        s.insert(i);
+                                            onchange: {
+                                                let ticked = ticked.clone();
+                                                move |_| {
+                                                    let mut next = (*ticked).clone();
+                                                    if !next.remove(&i) {
+                                                        next.insert(i);
                                                     }
+                                                    change(next);
                                                 }
-                                                notify();
                                             },
                                         }
                                     }

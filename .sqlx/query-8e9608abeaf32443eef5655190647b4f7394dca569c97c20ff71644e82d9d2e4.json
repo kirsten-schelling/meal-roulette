@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO recipe_tag (recipe_id, tag_id)\n        SELECT recipe.id, tag_id\n        FROM recipe CROSS JOIN unnest($2::uuid[]) AS tag_id\n        WHERE recipe.id = ANY($1)\n        ON CONFLICT ON CONSTRAINT uq_recipe_tag DO NOTHING\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "recipe_tag",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8e9608abeaf32443eef5655190647b4f7394dca569c97c20ff71644e82d9d2e4"
+}
