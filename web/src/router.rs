@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::components::layout::AppLayout;
 use crate::features::cook_log::page::CookingLog;
+use crate::features::feedback::page::Feedback;
 use crate::features::history::page::History;
 use crate::features::library::page::Library;
 use crate::features::pantry::page::Pantry;
@@ -51,4 +52,6 @@ pub enum Route {
     History {},
     #[route("/roll")]
     Roll {},
+    #[route("/feedback")]
+    Feedback {},
 }

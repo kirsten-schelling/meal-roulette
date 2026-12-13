@@ -26,7 +26,8 @@ the single-day re-roll. Stretch surface: ESP32 kitchen screen.
   per-recipe minimum and maximum gaps between cooks; Library page with the manage-lists dialog
   and the housekeeping card on Home; recipe create, edit in place, copy and import from a link;
   ingredients with or without a unit; toasts; an installable web app that offers a reload when
-  a new version is out.
+  a new version is out; a Feedback page (`/feedback`) for notes on the app to work
+  through later.
 - Partial: constraint-conflict prompts (see §1).
 - Not built: pinning on a saved plan (`planned_meal.is_pinned` exists, but nothing sets it: a
   saved plan has no whole-week re-roll for a pin to survive); recency weighting: the roller

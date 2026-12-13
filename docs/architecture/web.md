@@ -54,7 +54,7 @@ web/src/
 
 Routes (`router.rs`): `/`, `/showcase`, `/recipes`, `/recipes/:id`, `/library`, `/shopping-list`,
 `/shopping-list/:plan_id`, `/cooking-log`, `/planned-meals`, `/planned-meals/:id`, `/history`,
-`/roll`.
+`/roll`, `/feedback`.
 
 `[server]` marks modules compiled only with the `server` feature.
 
