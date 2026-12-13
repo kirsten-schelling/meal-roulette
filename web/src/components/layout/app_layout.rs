@@ -76,5 +76,10 @@ fn manage_entries() -> Vec<NavEntry> {
             label: "History",
             to: Route::History {},
         },
+        NavEntry {
+            icon: IconName::Edit,
+            label: "Feedback",
+            to: Route::Feedback {},
+        },
     ]
 }

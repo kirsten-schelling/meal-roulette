@@ -1672,6 +1672,8 @@ button.mr-chip--active::before {
 .mr-cooklog__row:last-child { border-bottom: none; }
 .mr-cooklog__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .15rem; }
 .mr-cooklog__meta { color: var(--mr-text-muted); font-size: .85rem; }
+.mr-feedback__form { display: grid; gap: .75rem; }
+.mr-feedback__note { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* pantry: one count per row, the field sized for a thumb */
 .mr-pantry__row {
