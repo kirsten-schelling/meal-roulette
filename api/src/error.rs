@@ -87,6 +87,7 @@ fn constraint_message(constraint: &str) -> Option<AppError> {
         "chk_shopping_list_item_kind" | "chk_shopping_item_name" => {
             invalid("Say what to add to the list.")
         }
+        "chk_feedback_note" => invalid("Write something before saving."),
         "chk_pantry_item_qty_not_negative" => invalid("A pantry count cannot be below 0."),
         "chk_recipe_difficulty_range" => invalid("Difficulty must be between 1 and 5."),
         "chk_recipe_healthiness_range" => invalid("Healthiness must be between 1 and 5."),
