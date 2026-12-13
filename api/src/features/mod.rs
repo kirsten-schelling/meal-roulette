@@ -1,5 +1,6 @@
 pub mod cook_log;
 pub mod cuisine;
+pub mod feedback;
 pub mod household;
 pub mod housekeeping;
 pub mod ingredient;
