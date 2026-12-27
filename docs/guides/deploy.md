@@ -12,6 +12,10 @@ login, no public IP, no public DNS. Database: Neon Postgres managed by Pulumi.
 - The web server binds `127.0.0.1:8080`; only `tailscale serve` reaches it.
 - `fly.toml` has no `http_service` or `services`: no public IP, and the machine is never auto-stopped.
 - Migrations run as the release command in a temporary machine.
+- The same machine also runs [cursedwolf-wiki](https://github.com/kirsten-schelling/cursedwolf-wiki), copied in from its image and started by
+  `deploy/start.sh`. It is a separate tailnet device, `https://wiki.<tailnet>.ts.net`, keeps its data in `/data/wiki`, and needs the
+  `WIKI_DEPLOY_KEY` secret. A push there replaces only `/wiki`
+  in the running image; a deploy from here takes the latest published wiki. Its own `docs/deploy.md` has the details.
 
 ## 1. Accounts
 

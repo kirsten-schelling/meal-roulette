@@ -1,5 +1,7 @@
 app = "meal-roulette"
 primary_region = "syd"
+kill_signal = "SIGTERM"
+kill_timeout = "20s"
 
 [build]
   dockerfile = "Dockerfile"
