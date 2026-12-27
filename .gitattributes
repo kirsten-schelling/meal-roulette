@@ -3,4 +3,3 @@
 api/migrations/*.sql text eol=lf
 
 # A CRLF start script fails inside the Linux container.
-deploy/start.sh text eol=lf

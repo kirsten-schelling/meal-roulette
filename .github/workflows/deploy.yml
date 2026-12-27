@@ -13,21 +13,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  image:
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     env:
-      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      IMAGE: ghcr.io/kirsten-schelling/meal-roulette
+      COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+      TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-      # setup-flyctl fails without output when the Fly release API is down, so fetch a pinned build from GitHub.
-      - name: Install flyctl
-        run: |
-          curl -fsSL https://github.com/superfly/flyctl/releases/download/v0.5.2/flyctl_0.5.2_Linux_x86_64.tar.gz | sudo tar -xz -C /usr/local/bin flyctl
-          flyctl version
-      - run: flyctl deploy --remote-only --app meal-roulette
-      # The app must stay tailnet-only; fail loudly if a public address ever appears.
-      - name: Check there is no public IP
-        run: test "$(flyctl ips list --app meal-roulette --json | jq length)" = 0
+          ref: ${{ env.COMMIT }}
+      - run: docker build --label org.opencontainers.image.source=https://github.com/kirsten-schelling/meal-roulette --tag "$IMAGE:$COMMIT" --tag "$IMAGE:latest" .
+      - run: |
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push --all-tags "$IMAGE"
+
+  # The hub runs this app and the others on one machine.
+  deploy:
+    needs: image
+    permissions:
+      contents: read
+    uses: kirsten-schelling/cursedwolf-hub/.github/workflows/deploy.yml@main
+    secrets:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
