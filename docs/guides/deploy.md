@@ -6,9 +6,8 @@ login, no public IP, no public DNS. Database: Neon Postgres managed by Pulumi.
 ## How it works
 
 - The `Dockerfile` ships the server, `sqlx`, `api/migrations`. Its image is published as `ghcr.io/kirsten-schelling/meal-roulette`.
-- [cursedwolf-hub](https://github.com/kirsten-schelling/cursedwolf-hub) puts that image on the machine with the other apps. It owns
-  `fly.toml` and `start.sh`, named below.
-- `tailscaled` (userspace mode) keeps its identity on a Fly volume at `/data`.
+- [cursedwolf-hub](https://github.com/kirsten-schelling/cursedwolf-hub) puts that image on the machine with the other apps. Its
+  `apps.json` says how this app runs and which secrets it gets. It owns `fly.toml` and `start.sh`, named below.
 - `start.sh` joins the tailnet as `meal-roulette` with `TS_AUTHKEY`, then runs
   `tailscale serve --bg 8080`, publishing `https://meal-roulette.<tailnet>.ts.net`.
 - The web server binds `127.0.0.1:8080`; only `tailscale serve` reaches it.
@@ -72,7 +71,7 @@ one machine: two would fight over one tailnet identity.
 
 ## 5. Deploy
 
-Run the Deploy workflow from the Actions tab.
+Run the Deploy workflow from the hub's Actions tab.
 
 The build runs `dx bundle` with `SQLX_OFFLINE=true`: run `just prepare` first when queries changed.
 
@@ -95,8 +94,8 @@ If it fails to load, check `fly logs --app meal-roulette` for `tailscale up` and
 
 ## Deploying from GitHub
 
-`.github/workflows/deploy.yml` publishes the image for every push to `main` once CI passes, then calls
-the hub's deploy workflow, which fails if the app has a public IP. It can also be run by hand from the Actions tab. It needs a repo secret
+`.github/workflows/ci.yml` calls the hub's publish workflow for every push to `main` once the checks pass. That publishes
+the image and deploys it, and fails if the app has a public IP. It needs a repo secret
 `FLY_API_TOKEN` holding a deploy token scoped to the app:
 
 ```

@@ -11,9 +11,10 @@ FROM debian:bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/*
-WORKDIR /app
-COPY --from=build /usr/local/cargo/bin/sqlx /usr/local/bin/sqlx
-COPY --from=build /src/target/dx/web/release/web/ /app/
-COPY --from=build /src/api/migrations /app/migrations
+# The hub takes this folder out of the image, so everything the app needs is in it.
+WORKDIR /meal-roulette
+COPY --from=build /usr/local/cargo/bin/sqlx ./sqlx
+COPY --from=build /src/target/dx/web/release/web/ ./
+COPY --from=build /src/api/migrations ./migrations
 ENV IP=127.0.0.1 PORT=8080
-CMD ["/app/server"]
+CMD ["./server"]

@@ -44,3 +44,14 @@ jobs:
           DATABASE_URL: postgres://postgres:dev@localhost:5432/meal_roulette
       - name: Prettier
         run: npx prettier@3.3.3 --check .
+
+  # The hub runs this app and the others on one machine.
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: check
+    permissions:
+      contents: read
+      packages: write
+    uses: kirsten-schelling/cursedwolf-hub/.github/workflows/publish.yml@main
+    secrets:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
