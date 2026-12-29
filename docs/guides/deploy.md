@@ -5,14 +5,15 @@ login, no public IP, no public DNS. Database: Neon Postgres managed by Pulumi.
 
 ## How it works
 
-- The `Dockerfile` ships the server, `sqlx`, `api/migrations`. Its image is published as `ghcr.io/kirsten-schelling/meal-roulette`.
-- [cursedwolf-hub](https://github.com/kirsten-schelling/cursedwolf-hub) puts that image on the machine with the other apps. Its
+- The `Dockerfile` ships the server, `sqlx`, `api/migrations`, all in `/meal-roulette`. A deploy sends that folder
+  to the machine and restarts only this app.
+- [cursedwolf-hub](https://github.com/cursed-wolf-forge/cursedwolf-hub) sets up the machine this app shares with the others. Its
   `apps.json` says how this app runs and which secrets it gets. It owns `fly.toml` and `start.sh`, named below.
 - `start.sh` joins the tailnet as `meal-roulette` with `TS_AUTHKEY`, then runs
   `tailscale serve --bg 8080`, publishing `https://meal-roulette.<tailnet>.ts.net`.
 - The web server binds `127.0.0.1:8080`; only `tailscale serve` reaches it.
 - `fly.toml` has no `http_service` or `services`: no public IP, and the machine is never auto-stopped.
-- Migrations run as the release command in a temporary machine.
+- Migrations run on the machine before it switches to the new version.
 
 ## 1. Accounts
 
@@ -71,7 +72,7 @@ one machine: two would fight over one tailnet identity.
 
 ## 5. Deploy
 
-Run the Deploy workflow from the hub's Actions tab.
+Run the hub's Deploy workflow from its Actions tab to set up the machine, then push to `main` here.
 
 The build runs `dx bundle` with `SQLX_OFFLINE=true`: run `just prepare` first when queries changed.
 
@@ -94,11 +95,12 @@ If it fails to load, check `fly logs --app meal-roulette` for `tailscale up` and
 
 ## Deploying from GitHub
 
-`.github/workflows/ci.yml` tests every push to `main` and publishes the image. The hub looks for a new image every 15 minutes, runs
-the migrations and deploys it. To deploy at once, run the Deploy workflow from the hub's Actions tab.
+`.github/workflows/ci.yml` tests every push to `main`, builds the app, runs the migrations and switches the machine to the new
+version. If that version does not answer within a minute, the machine goes back to the one before and the run fails. Migrations are
+not undone. The repository needs the secret `FLY_API_TOKEN`.
 
 ## Updating
 
-- App: merge to `main`. It is live within about half an hour. A page left open loads the new version on reload.
+- App: merge to `main`. It is live once the CI run finishes. A page left open loads the new version on reload.
 - Neon: edit `infra/index.ts`, run `pulumi up`.
 - Tailscale key: `fly secrets set TS_AUTHKEY=...`.

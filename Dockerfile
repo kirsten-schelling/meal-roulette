@@ -11,7 +11,7 @@ FROM debian:bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/*
-# The hub takes this folder out of the image, so everything the app needs is in it.
+# A deploy sends only this folder to the machine, so everything the app needs is in it.
 WORKDIR /meal-roulette
 COPY --from=build /usr/local/cargo/bin/sqlx ./sqlx
 COPY --from=build /src/target/dx/web/release/web/ ./
