@@ -45,13 +45,20 @@ jobs:
       - name: Prettier
         run: npx prettier@3.3.3 --check .
 
-  # The hub runs this app and the others on one machine.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: check
     permissions:
       contents: read
       packages: write
-    uses: kirsten-schelling/cursedwolf-hub/.github/workflows/publish.yml@main
-    secrets:
-      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+    runs-on: ubuntu-latest
+    env:
+      REPOSITORY: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --tag "$REPOSITORY:$GITHUB_SHA" --tag "$REPOSITORY:latest" .
+      - run: |
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push --all-tags "$REPOSITORY"
+        env:
+          TOKEN: ${{ github.token }}
