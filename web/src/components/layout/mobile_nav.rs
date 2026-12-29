@@ -20,9 +20,6 @@ pub fn MobileNav(primary: Vec<NavEntry>, manage: Vec<NavEntry>) -> Element {
                 aria_haspopup: "dialog",
                 aria_expanded: open(),
                 onclick: move |_| open.set(true),
-                span { class: "mr-nav__icon",
-                    Icon { name: IconName::Menu }
-                }
                 span { class: "mr-nav__label", "More" }
             }
         }

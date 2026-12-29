@@ -1,6 +1,6 @@
-//! Whether the recipes page shows a list or the table. The choice lives in
-//! `localStorage`; it is read once the app runs in the browser so the server
-//! render and the first client render agree.
+//! Whether the recipes page shows a list or the table. Phones always get the list; on
+//! wider screens the choice lives in `localStorage`. Both are read once the app runs in the
+//! browser so the server render and the first client render agree.
 
 use dioxus::prelude::*;
 
@@ -31,16 +31,26 @@ impl RecipeView {
 
 #[derive(Clone, Copy)]
 pub struct RecipeViewChoice {
-    view: Signal<RecipeView>,
+    saved: Signal<RecipeView>,
+    phone: Signal<bool>,
 }
 
 impl RecipeViewChoice {
     pub fn get(&self) -> RecipeView {
-        (self.view)()
+        if (self.phone)() {
+            RecipeView::List
+        } else {
+            (self.saved)()
+        }
+    }
+
+    /// Whether this screen is wide enough to offer the table.
+    pub fn has_table(&self) -> bool {
+        !(self.phone)()
     }
 
     pub fn set(&mut self, view: RecipeView) {
-        self.view.set(view);
+        self.saved.set(view);
         let _ = document::eval(&format!(
             "try{{localStorage.setItem('{STORAGE_KEY}','{}')}}catch(e){{}}",
             view.stored()
@@ -49,18 +59,29 @@ impl RecipeViewChoice {
 }
 
 pub fn use_recipe_view() -> RecipeViewChoice {
-    let mut view = use_signal(|| RecipeView::Table);
+    let mut saved = use_signal(|| RecipeView::Table);
+    let mut phone = use_signal(|| false);
 
     use_effect(move || {
         spawn(async move {
             let script = format!(
-                "try{{return localStorage.getItem('{STORAGE_KEY}') || (matchMedia('(max-width: 700px)').matches ? 'cards' : 'table')}}catch(e){{return null}}"
+                "try{{return localStorage.getItem('{STORAGE_KEY}')}}catch(e){{return null}}"
             );
             if let Ok(value) = document::eval(&script).await {
-                view.set(RecipeView::from_stored(value.as_str().unwrap_or("")));
+                saved.set(RecipeView::from_stored(value.as_str().unwrap_or("")));
+            }
+        });
+        spawn(async move {
+            let mut width = document::eval(
+                "const q = matchMedia('(max-width: 720px)'); dioxus.send(q.matches); \
+                 q.addEventListener('change', () => dioxus.send(q.matches)); \
+                 await new Promise(() => {});",
+            );
+            while let Ok(matches) = width.recv::<bool>().await {
+                phone.set(matches);
             }
         });
     });
 
-    RecipeViewChoice { view }
+    RecipeViewChoice { saved, phone }
 }

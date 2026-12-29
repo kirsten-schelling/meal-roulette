@@ -84,3 +84,5 @@ a.mr-recipe-more, .mr-recipe-more summary { display: flex; justify-content: spac
   .mr-recipe-edit tr:has(input) td { grid-column: 1 / -1; text-align: left; }
 }
 .mr-recipe-more:has(+ .mr-fsearch, + * > .mr-fsearch) { margin-bottom: 1rem; }
+/* Phones only get the list; this keeps the table from flashing up before it loads. */
+@media (max-width: 720px) { .mr-recipe-table { display: none; } }
