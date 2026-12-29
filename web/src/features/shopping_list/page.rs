@@ -9,7 +9,7 @@ use crate::features::shopping_list::components::{
 };
 use crate::features::shopping_list::hooks::use_shopping_categories::use_shopping_categories;
 use crate::features::shopping_list::hooks::use_shopping_list::{
-    add_covered_item, clear_bought_items, remove_custom_item, set_item_purchased,
+    add_covered_item, buy_again, clear_bought_items, remove_custom_item, set_item_purchased,
     set_line_category, sleep_ingredients, use_get_shopping_list, wake_ingredient,
 };
 use crate::hooks::use_toast::use_toast;
@@ -70,6 +70,7 @@ fn sections(
 #[component]
 fn ShoppingListView(plan_id: Option<Uuid>) -> Element {
     let mut data = use_get_shopping_list();
+    let mut buy_again_items = use_resource(buy_again);
     let toast = use_toast();
     let mut selected = use_signal(Vec::<Uuid>::new);
     let mut basket_open = use_signal(|| false);
@@ -146,7 +147,10 @@ fn ShoppingListView(plan_id: Option<Uuid>) -> Element {
         removing.set(Some(line.id));
         spawn(async move {
             match remove_custom_item(list_id, line.id).await {
-                Ok(_) => data.restart(),
+                Ok(_) => {
+                    data.restart();
+                    buy_again_items.restart();
+                }
                 Err(e) => toast.show(
                     Some("Couldn't remove it".to_string()),
                     error_message(&e),
@@ -168,7 +172,10 @@ fn ShoppingListView(plan_id: Option<Uuid>) -> Element {
         clearing.set(true);
         spawn(async move {
             match clear_bought_items(list_id).await {
-                Ok(_) => data.restart(),
+                Ok(_) => {
+                    data.restart();
+                    buy_again_items.restart();
+                }
                 Err(e) => toast.show(
                     Some("Couldn't clear them".to_string()),
                     error_message(&e),
@@ -406,6 +413,7 @@ fn ShoppingListView(plan_id: Option<Uuid>) -> Element {
             if let Some(id) = list_id {
                 AddListItem {
                     list_id: id,
+                    recent: buy_again_items,
                     on_added: move |line_id| {
                         recent.set(None);
                         ticks.write().remove(&line_id);

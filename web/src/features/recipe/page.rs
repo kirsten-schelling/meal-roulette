@@ -203,7 +203,7 @@ pub fn Recipes() -> Element {
         }),
         Column::new(
             "Time",
-            |r: &RecipeOverview| rsx! { if r.recipe.time_mins > 0 { "{r.recipe.time_mins} min" } },
+            |r: &RecipeOverview| rsx! { if r.recipe.time_mins > 0 { "{r.recipe.time_mins}\u{a0}min" } },
         )
         .align(CellAlign::End),
         Column::new(

@@ -9,6 +9,8 @@
   flex-wrap: wrap;
 }
 .mr-recipe-read .mr-card__header, .mr-recipe-pick { justify-content: space-between; }
+.mr-recipe-quick { margin-bottom: var(--mr-space-4); }
+.mr-recipe-read + .mr-backlink { display: inline-block; margin-block: var(--mr-space-3); }
 .mr-recipe-read ul { list-style: none; margin: 0; padding: 0; }
 .mr-recipe-read li, .mr-saved-idea, .mr-recipe-pick {
   padding: var(--mr-space-3) 0;

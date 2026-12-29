@@ -2,18 +2,22 @@ use crate::components::ui::{Button, ButtonVariant, ComboOption, Combobox, Picker
 use crate::features::ingredient::hooks::use_ingredient::use_get_ingredients;
 use crate::features::shopping_list::hooks::use_shopping_items::use_shopping_items;
 use dioxus::prelude::*;
+use domain::shopping_list::BuyAgain;
 use domain::shopping_list_item::NewListLine;
 use std::collections::HashSet;
 
-use crate::features::shopping_list::hooks::use_shopping_list::{add_list_line, buy_again};
+use crate::features::shopping_list::hooks::use_shopping_list::add_list_line;
 use crate::models::error_message;
 use uuid::Uuid;
 
 #[component]
-pub fn AddListItem(list_id: Uuid, on_added: EventHandler<Uuid>) -> Element {
+pub fn AddListItem(
+    list_id: Uuid,
+    mut recent: Resource<Result<Vec<BuyAgain>, ServerFnError>>,
+    on_added: EventHandler<Uuid>,
+) -> Element {
     let ingredients = use_get_ingredients();
     let mut items = use_shopping_items();
-    let mut recent = use_resource(buy_again);
     let mut picker = use_signal(Picker::default);
     let mut busy = use_signal(|| false);
     let mut message = use_signal(String::new);
