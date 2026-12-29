@@ -61,7 +61,7 @@ a.mr-recipe-more, .mr-recipe-more summary { display: flex; justify-content: spac
 @media (max-width: 700px) {
   .mr-modal-overlay:has(.mr-recipe-dialog) { padding: 0; }
   .mr-modal:has(.mr-recipe-dialog) {
-    height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; background: var(--mr-bg);
+    height: 100%; max-height: 100%; border: 0; border-radius: 0; background: var(--mr-bg);
     .mr-modal__header, .mr-modal__body { padding-inline: 1rem; }
     .mr-dialog-foot { margin-inline: -1rem; padding: .75rem 1rem .25rem; background: var(--mr-bg); border-radius: 0; }
   }
