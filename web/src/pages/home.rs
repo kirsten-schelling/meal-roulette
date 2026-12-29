@@ -19,11 +19,6 @@ pub fn Home() -> Element {
         div { class: "mr-page",
             header { class: "mr-page__head",
                 Heading { level: 1, "What's for dinner?" }
-                Text { muted: true,
-                    "Tonight's dinner at a glance. Roll a plan, put it on days, then turn it into a "
-                    Link { to: Route::ShoppingList {}, class: "mr-textlink", "shopping list" }
-                    "."
-                }
             }
 
             VStack { gap: 1.25,
@@ -37,7 +32,9 @@ pub fn Home() -> Element {
                         },
                         Some(Ok(None)) => rsx! {
                             div { class: "mr-empty",
-                                div { class: "mr-empty__icon", Icon { name: IconName::Dice } }
+                                div { class: "mr-empty__icon",
+                                    Icon { name: IconName::Dice }
+                                }
                                 Heading { level: 3, "No week rolled yet" }
                                 Text { muted: true, "Spin the roller to fill the week." }
                                 Link { to: Route::Roll {}, class: "mr-btn mr-btn--solid mr-btn--lg", "Roll a week" }
@@ -54,14 +51,16 @@ pub fn Home() -> Element {
                                         div { class: "mr-week",
                                             div { class: "mr-week__row",
                                                 span { class: "mr-week__day", "Tonight" }
-                                                span { class: "mr-cell-strong", "{meal.title}" }
+                                                Link {
+                                                    class: "mr-textlink",
+                                                    to: Route::RecipePage {
+                                                        id: meal.recipe_id,
+                                                    },
+                                                    "{meal.title}"
+                                                }
                                             }
                                         }
-                                        CookedButton {
-                                            planned_meal_id: meal.id,
-                                            recipe_id: meal.recipe_id,
-                                            cooked_on: date,
-                                        }
+                                        CookedButton { planned_meal_id: meal.id, recipe_id: meal.recipe_id, cooked_on: date }
                                     },
                                     (None, Some(_)) => rsx! {
                                         Text { muted: true, "Nothing is scheduled for today. Put the week on days to see tonight's dinner here." }
@@ -82,7 +81,7 @@ pub fn Home() -> Element {
                                     }
                                 }
                                 Link {
-                                    to: Route::PlanShoppingList { plan_id: detail.plan.id },
+                                    to: Route::ShoppingList {},
                                     class: "mr-btn mr-btn--outline mr-btn--md",
                                     Icon { name: IconName::Checklist }
                                     "Shopping list"
@@ -111,7 +110,7 @@ pub fn Home() -> Element {
                         to: Route::ShoppingList {},
                         icon: IconName::Checklist,
                         label: "Shopping List",
-                        hint: "What to buy for this week's dinners",
+                        hint: "Add items or check them off",
                     }
                     DashLink {
                         to: Route::History {},
@@ -120,10 +119,12 @@ pub fn Home() -> Element {
                         hint: "Past weeks, favourites, archive",
                     }
                     DashLink {
-                        to: Route::Library { manage: String::new() },
+                        to: Route::Library {
+                            manage: String::new(),
+                        },
                         icon: IconName::Carrot,
                         label: "Library",
-                        hint: "Ingredients, proteins, cuisines",
+                        hint: "Ingredients, shopping items and tags",
                     }
                 }
             }
@@ -147,7 +148,9 @@ fn DashLink(to: Route, icon: IconName, label: String, hint: String) -> Element {
                     div { style: "font-weight:600;", "{label}" }
                     div { style: "color:var(--mr-text-muted); font-size:.85rem;", "{hint}" }
                 }
-                span { class: "mr-dashlink__arrow", Icon { name: IconName::ChevronRight } }
+                span { class: "mr-dashlink__arrow",
+                    Icon { name: IconName::ChevronRight }
+                }
             }
         }
     }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        INSERT INTO recipe\n            (household_id, title, difficulty, time_mins, servings,\n             healthiness, min_gap_weeks, max_gap_weeks, main_protein_id, cuisine_id)\n        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)\n        RETURNING id, household_id, title, difficulty, time_mins, servings,\n                  healthiness, min_gap_weeks, max_gap_weeks, main_protein_id, cuisine_id,\n                  created_at, updated_at\n        ",
+  "query": "\n        INSERT INTO recipe\n            (household_id, title, difficulty, time_mins, servings,\n             healthiness, min_gap_weeks, max_gap_weeks, main_protein_id, cuisine_id, source_url)\n        SELECT household_id, $2, difficulty, time_mins, servings,\n               healthiness, min_gap_weeks, max_gap_weeks, main_protein_id, cuisine_id, source_url\n        FROM recipe\n        WHERE id = $1\n        RETURNING id, household_id, title, difficulty, time_mins, servings,\n                  healthiness, min_gap_weeks, max_gap_weeks, main_protein_id, cuisine_id,\n                  created_at, updated_at\n        ",
   "describe": {
     "columns": [
       {
@@ -150,15 +150,7 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Text",
-        "Int2",
-        "Int2",
-        "Int2",
-        "Int2",
-        "Int2",
-        "Int2",
-        "Uuid",
-        "Uuid"
+        "Text"
       ]
     },
     "nullable": [
@@ -177,5 +169,5 @@
       false
     ]
   },
-  "hash": "49771429d315685473a8a85d7c9cc946fe2af3c2abdde32a00234f6c63701f97"
+  "hash": "2990e8cb546d8517bdd33892fb60b08a43d8f1f67ad5a2826beb225be80166a6"
 }

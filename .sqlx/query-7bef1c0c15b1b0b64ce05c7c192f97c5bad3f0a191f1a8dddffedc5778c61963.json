@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n    SELECT i.id,i.name,bool_and(ri.is_optional) AS \"optional!\",\n    (sl.id IS NOT NULL) AS \"asleep!\", (li.id IS NOT NULL AND NOT li.is_cleared) AS \"listed!\"\n    FROM recipe_ingredient ri JOIN ingredient i ON i.id=ri.ingredient_id\n    LEFT JOIN shopping_list_item li ON li.shopping_list_id=$1 AND li.ingredient_id=i.id\n    LEFT JOIN slept_ingredient sl ON sl.household_id=$2 AND sl.ingredient_id=i.id AND sl.sleep_until>=current_date\n    WHERE (ri.recipe_id=$3 OR EXISTS(SELECT 1 FROM planned_meal pm JOIN meal_plan p ON p.id=pm.meal_plan_id\n       WHERE pm.meal_plan_id=$4 AND p.household_id=$2 AND pm.recipe_id=ri.recipe_id AND NOT EXISTS(SELECT 1 FROM cook_log c WHERE c.planned_meal_id=pm.id)))\n    AND (li.id IS NULL OR li.is_cleared OR NOT li.is_purchased)\n    AND NOT EXISTS(SELECT 1 FROM shopping_source src WHERE src.line_id=li.id AND src.plan_id=$4 AND src.recipe_id=ri.recipe_id AND src.fulfilled)\n    GROUP BY i.id,sl.id,li.id ORDER BY lower(i.name)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "ingredient",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ingredient",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "optional!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "asleep!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "listed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "7bef1c0c15b1b0b64ce05c7c192f97c5bad3f0a191f1a8dddffedc5778c61963"
+}

@@ -107,7 +107,11 @@ pub fn ManageCategoriesDialog(
                     }
 
                     if let Some(msg) = error() {
-                        Alert { tone: Tone::Red, title: "Couldn't change the categories", "{msg}" }
+                        Alert {
+                            tone: Tone::Red,
+                            title: "Couldn't change the categories",
+                            "{msg}"
+                        }
                     }
 
                     match &categories {
@@ -119,16 +123,16 @@ pub fn ManageCategoriesDialog(
                         },
                         Some(Ok(list)) if list.is_empty() => rsx! {
                             div { class: "mr-manage__state",
-                                p { class: "mr-empty-note",
-                                    "No categories yet. Add them in the order you walk the shop."
-                                }
+                                p { class: "mr-empty-note", "No categories yet. Add them in the order you walk the shop." }
                             }
                         },
                         Some(Ok(list)) => rsx! {
                             div { class: "mr-managelist mr-scroll",
                                 for (at, category) in list.iter().enumerate() {
                                     if let Some((_, draft)) = editing().filter(|(id, _)| *id == category.id) {
-                                        div { key: "{category.id}", class: "mr-managelist__row mr-managelist__row--editing",
+                                        div {
+                                            key: "{category.id}",
+                                            class: "mr-managelist__row mr-managelist__row--editing",
                                             input {
                                                 class: "mr-input",
                                                 r#type: "text",
@@ -207,9 +211,9 @@ pub fn ManageCategoriesDialog(
                                                     danger: true,
                                                     onclick: {
                                                         let id = category.id;
-                                                        move |_| run(Box::pin(async move {
-                                                            delete_shopping_category(id).await.map(|_| ())
-                                                        }))
+                                                        move |_| run(
+                                                            Box::pin(async move { delete_shopping_category(id).await.map(|_| ()) }),
+                                                        )
                                                     },
                                                     Icon { name: IconName::X }
                                                 }

@@ -1,27 +1,19 @@
-use crate::components::ui::{
-    Alert, Button, ButtonVariant, Collapsible, Input, Spinner, Text, Tone,
-};
+use crate::components::ui::{Alert, Button, ButtonVariant, Input, Tone};
 use crate::features::recipe::hooks::use_recipe::import_recipe_from_url;
 use crate::models::error_message;
 use dioxus::prelude::*;
 use domain::recipe_import::RecipeImport;
 
-/// "Import from a link": fetches a recipe page on the server and hands what it found to
-/// `on_import`. Nothing is saved here; the owner fills its form so the user can review it.
-/// Collapsed until opened, so it is not mistaken for the title box. Text that is not a link
-/// goes to `on_title` when the owner has no title yet (`has_title`), else is refused.
 #[component]
 pub fn ImportFromLink(
     on_import: EventHandler<RecipeImport>,
     on_title: EventHandler<String>,
     has_title: bool,
+    mut url: Signal<String>,
+    mut loading: Signal<bool>,
 ) -> Element {
-    let mut open = use_signal(|| false);
-    let mut url = use_signal(String::new);
     let mut hint = use_signal(|| None as Option<String>);
-    let mut loading = use_signal(|| false);
     let mut error = use_signal(|| None as Option<String>);
-    let mut imported_from = use_signal(|| None as Option<String>);
 
     let can_import = !loading() && !url().trim().is_empty();
     let mut import = move || {
@@ -35,20 +27,14 @@ pub fn ImportFromLink(
             } else {
                 on_title.call(link);
                 url.set(String::new());
-                open.set(false);
             }
             return;
         }
+        loading.set(true);
         spawn(async move {
-            loading.set(true);
             error.set(None);
             match import_recipe_from_url(link).await {
-                Ok(recipe) => {
-                    imported_from.set(Some(recipe.source_url.clone()));
-                    on_import.call(recipe);
-                    url.set(String::new());
-                    open.set(false);
-                }
+                Ok(recipe) => on_import.call(recipe),
                 Err(e) => error.set(Some(error_message(&e))),
             }
             loading.set(false);
@@ -56,62 +42,48 @@ pub fn ImportFromLink(
     };
 
     rsx! {
-        Collapsible {
-            title: "Import from a link".to_string(),
-            open: open(),
-            ontoggle: move |is_open: bool| {
-                open.set(is_open);
-                if !is_open {
-                    error.set(None);
+        div { class: "mr-inline-add",
+            Input {
+                label: "Link or title".to_string(),
+                enterkeyhint: "go".to_string(),
+                autocomplete: "off".to_string(),
+                disabled: loading(),
+                value: url(),
+                oninput: move |e: FormEvent| {
+                    url.set(e.value());
                     hint.set(None);
-                }
-            },
-            div { class: "mr-inline-add",
-                Input {
-                    label: "Recipe page link (not the title)".to_string(),
-                    kind: "url".to_string(),
-                    inputmode: "url".to_string(),
-                    enterkeyhint: "go".to_string(),
-                    autocomplete: "off".to_string(),
-                    autofocus: true,
-                    value: url(),
-                    oninput: move |e: FormEvent| {
-                        url.set(e.value());
-                        hint.set(None);
-                    },
-                    onkeydown: move |e: KeyboardEvent| {
-                        if e.key() == Key::Enter {
-                            import();
-                        }
-                    },
-                    error: hint(),
-                    placeholder: "Paste a recipe page address…".to_string(),
-                }
-                Button {
-                    variant: ButtonVariant::Ghost,
-                    disabled: !can_import,
-                    onclick: move |_| import(),
-                    if loading() {
-                        Spinner {}
-                    } else {
-                        "Import"
+                    error.set(None);
+                },
+                onkeydown: move |e: KeyboardEvent| {
+                    if e.key() == Key::Enter {
+                        import();
                     }
-                }
+                },
+                error: hint(),
+                placeholder: "Paste a link or type a title".to_string(),
             }
-            if let Some(msg) = error() {
-                Alert { tone: Tone::Red, title: "Couldn't import that page", "{msg}" }
+            Button {
+                variant: ButtonVariant::Outline,
+                disabled: !can_import,
+                loading: loading(),
+                onclick: move |_| import(),
+                if !has_title && can_import && !is_web_link(url().trim()) {
+                    "Use title"
+                } else {
+                    "Import"
+                }
             }
         }
-        if let Some(source) = imported_from() {
-            Text { muted: true, small: true,
-                "Imported from {source}. Check everything below before saving; the main protein still needs picking."
+        if let Some(msg) = error() {
+            Alert { tone: Tone::Red, title: "Couldn’t import this page",
+                "{msg} Keep the link as an idea or paste the ingredients below."
             }
         }
     }
 }
 
 /// Whether `value` is an http(s) address rather than something typed in the wrong box.
-fn is_web_link(value: &str) -> bool {
+pub(super) fn is_web_link(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
     let rest = lower
         .strip_prefix("https://")

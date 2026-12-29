@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        DELETE FROM shopping_item\n        WHERE id = $1\n        RETURNING id, name, shopping_category_id\n        ",
+  "query": "\n        UPDATE shopping_item\n        SET name = btrim($2), shopping_category_id = $3\n        WHERE id = $1\n        RETURNING id, name, shopping_category_id, ingredient_id\n        ",
   "describe": {
     "columns": [
       {
@@ -35,18 +35,32 @@
             "name": "shopping_category_id"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "ingredient_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "shopping_item",
+            "name": "ingredient_id"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
+        "Uuid",
+        "Text",
         "Uuid"
       ]
     },
     "nullable": [
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "ff58b52169a17e4b1c0996b7eb3e5542638cf4a025cf03d8f7d8e9060040c5a3"
+  "hash": "08b0c33afd464a0281e1a341ced46c1ec49fb5f49d4e7678f15006113c0ebcab"
 }

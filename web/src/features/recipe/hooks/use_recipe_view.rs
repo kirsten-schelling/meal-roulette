@@ -53,7 +53,7 @@ pub fn use_recipe_view() -> RecipeViewChoice {
     use_effect(move || {
         spawn(async move {
             let script = format!(
-                "try{{return localStorage.getItem('{STORAGE_KEY}')}}catch(e){{return null}}"
+                "try{{return localStorage.getItem('{STORAGE_KEY}') || (matchMedia('(max-width: 700px)').matches ? 'cards' : 'table')}}catch(e){{return null}}"
             );
             if let Ok(value) = document::eval(&script).await {
                 view.set(RecipeView::from_stored(value.as_str().unwrap_or("")));

@@ -1,0 +1,51 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n    WITH history AS (\n       SELECT coalesce(p.ingredient_id,s.ingredient_id,p.shopping_item_id) id,\n          coalesce(p.ingredient_id,s.ingredient_id) IS NOT NULL ingredient, p.bought_at::date bought\n       FROM purchase p LEFT JOIN shopping_item s ON s.id=p.shopping_item_id WHERE household_id=$1\n    ), stats AS (\n       SELECT id,ingredient,current_date-max(bought) AS days,\n         CASE WHEN count(distinct bought)>=3 THEN round((max(bought)-min(bought))::numeric/(count(distinct bought)-1))::int END AS gap\n       FROM history GROUP BY id,ingredient\n    )\n    SELECT st.id AS \"id!\", coalesce(i.name,s.name) AS \"name!\", ingredient AS \"ingredient!\", days AS \"days!\",gap AS \"interval?\"\n    FROM stats st LEFT JOIN ingredient i ON i.id=st.id LEFT JOIN shopping_item s ON s.id=st.id\n    WHERE coalesce(i.name,s.name) IS NOT NULL AND NOT EXISTS(SELECT 1 FROM slept_ingredient WHERE ingredient_id=st.id AND household_id=$1 AND sleep_until>=current_date)\n    AND NOT EXISTS(SELECT 1 FROM shopping_list_item li JOIN shopping_list l ON l.id=li.shopping_list_id WHERE l.household_id=$1 AND l.is_current AND NOT li.is_cleared AND coalesce(li.ingredient_id,li.shopping_item_id)=st.id)\n    ORDER BY (days>=gap) DESC NULLS LAST, days-gap DESC NULLS LAST,days LIMIT 6",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "ingredient!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "days!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "interval?",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "dc3933e99ccb47f5b1d57c3b590148973d96f6af34a241f8c4dff427a858ed9f"
+}

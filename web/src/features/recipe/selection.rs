@@ -36,6 +36,9 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, title)| RecipeOverview {
+                source_url: None,
+                ingredient_names: Vec::new(),
+                last_cooked: None,
                 recipe: Recipe {
                     id: Uuid::from_u128(i as u128 + 1),
                     household_id: None,

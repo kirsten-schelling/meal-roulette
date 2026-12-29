@@ -17,7 +17,9 @@ pub struct Recipe {
     /// Owning household. `None` = a global/preset recipe shared by everyone.
     pub household_id: Option<Uuid>,
     pub title: String,
+    /// Zero denotes an unrated recipe.
     pub difficulty: i16,
+    /// Zero denotes an unspecified duration.
     pub time_mins: i16,
     pub servings: i16,
     pub healthiness: Option<i16>,
@@ -39,13 +41,24 @@ pub struct RecipeWithIngredients {
     pub ingredients: Option<Vec<RecipeIngredient>>,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct RecipeDraft {
+    pub id: Uuid,
+    pub revision: i32,
+    pub content: serde_json::Value,
+}
+
 /// Incoming body for `POST /recipes`.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct NewRecipe {
+    pub source_url: Option<String>,
+    pub from_draft: Option<(Uuid, i32)>,
     /// Optional for now — omit for a global recipe. Becomes session-derived under auth.
     pub household_id: Option<Uuid>,
     pub title: String,
+    #[serde(default)]
     pub difficulty: i16,
+    #[serde(default)]
     pub time_mins: i16,
     pub servings: i16,
     pub healthiness: Option<i16>,
@@ -63,6 +76,7 @@ pub struct NewRecipe {
 /// wire type; it only carries the row.
 #[derive(Debug)]
 pub struct InsertRecipe {
+    pub source_url: Option<String>,
     pub household_id: Option<Uuid>,
     pub title: String,
     pub difficulty: i16,
@@ -80,7 +94,9 @@ pub struct InsertRecipe {
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct UpdateRecipe {
     pub title: String,
+    #[serde(default)]
     pub difficulty: i16,
+    #[serde(default)]
     pub time_mins: i16,
     pub servings: i16,
     pub healthiness: Option<i16>,
@@ -108,6 +124,9 @@ pub struct BulkRecipeUpdate {
 /// A recipe with its lookup values resolved to names, for lists and filters.
 #[derive(Debug, Serialize, Clone, PartialEq, Deserialize)]
 pub struct RecipeOverview {
+    pub source_url: Option<String>,
+    pub ingredient_names: Vec<String>,
+    pub last_cooked: Option<time::Date>,
     pub recipe: Recipe,
     pub cuisine: Option<String>,
     pub protein: Option<String>,

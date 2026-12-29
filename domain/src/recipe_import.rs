@@ -17,6 +17,7 @@ pub struct RecipeImport {
 /// without another round trip: against a library ingredient (`suggestion`) or as a new one.
 #[derive(Debug, Serialize, Clone, PartialEq, Deserialize)]
 pub struct ImportedIngredient {
+    pub original: String,
     /// The ingredient wording left after amount, unit, sizes and preparation are stripped.
     pub phrase: String,
     pub suggestion: Option<MatchSuggestion>,

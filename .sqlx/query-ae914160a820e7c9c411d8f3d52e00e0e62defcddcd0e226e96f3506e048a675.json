@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        INSERT INTO shopping_item (name, shopping_category_id)\n        VALUES (btrim($1), $2)\n        RETURNING id, name, shopping_category_id\n        ",
+  "query": "\n        INSERT INTO shopping_item (name, shopping_category_id)\n        VALUES (btrim($1), $2)\n        RETURNING id, name, shopping_category_id, ingredient_id\n        ",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,17 @@
             "name": "shopping_category_id"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "ingredient_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "shopping_item",
+            "name": "ingredient_id"
+          }
+        }
       }
     ],
     "parameters": {
@@ -46,8 +57,9 @@
     "nullable": [
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "c2344a7d4f1c5cb1d6247acac17b32b31f28eb083e167223c27d64af05e028fb"
+  "hash": "ae914160a820e7c9c411d8f3d52e00e0e62defcddcd0e226e96f3506e048a675"
 }

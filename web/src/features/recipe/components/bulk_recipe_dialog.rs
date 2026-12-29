@@ -49,7 +49,10 @@ pub fn BulkRecipeDialog(
         SelectOption::new("", "No cuisine"),
     ];
     cuisine_options.extend(catalogs.cuisine_options().into_iter().map(select_option));
-    let mut difficulty_options = vec![SelectOption::new(KEEP, "Leave as is")];
+    let mut difficulty_options = vec![
+        SelectOption::new(KEEP, "Leave as is"),
+        SelectOption::new("0", "Not rated"),
+    ];
     difficulty_options.extend(
         (1..=5).map(|d| SelectOption::new(d.to_string(), format!("{d} {}", difficulty_label(d)))),
     );
@@ -156,7 +159,7 @@ pub fn BulkRecipeDialog(
                     }
                     Input {
                         label: "Time (mins)".to_string(),
-                        kind: "number".to_string(),
+                        inputmode: "numeric".to_string(),
                         value: time_mins(),
                         oninput: move |e: FormEvent| time_mins.set(e.value()),
                         placeholder: "Leave as is".to_string(),
@@ -164,7 +167,7 @@ pub fn BulkRecipeDialog(
                     }
                     Input {
                         label: "Servings".to_string(),
-                        kind: "number".to_string(),
+                        inputmode: "numeric".to_string(),
                         value: servings(),
                         oninput: move |e: FormEvent| servings.set(e.value()),
                         placeholder: "Leave as is".to_string(),

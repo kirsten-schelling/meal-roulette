@@ -12,6 +12,7 @@ pub mod recipe_card;
 pub mod recipe_details;
 pub mod recipe_fields;
 pub mod recipe_seed;
+pub mod source_link;
 pub mod tag_picker;
 pub mod view_toggle;
 
@@ -21,4 +22,5 @@ pub use cook_mode::CookMode;
 pub use copy_recipe_dialog::CopyRecipeDialog;
 pub use ingredient_table::IngredientTable;
 pub use recipe_card::RecipeCard;
+pub use source_link::SourceLink;
 pub use view_toggle::ViewToggle;

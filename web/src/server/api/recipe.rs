@@ -1,8 +1,8 @@
 use dioxus::prelude::*;
 use domain::recipe::{
-    BulkRecipeUpdate, NewRecipe, Recipe, RecipeDetail, RecipeOverview, UpdateRecipe,
+    BulkRecipeUpdate, NewRecipe, Recipe, RecipeDetail, RecipeDraft, RecipeOverview, UpdateRecipe,
 };
-use domain::recipe_import::RecipeImport;
+use domain::recipe_import::{ImportedIngredient, RecipeImport};
 use domain::recipe_ingredient::{RecipeIngredient, RecipeIngredientEntry, UpdateRecipeIngredient};
 use uuid::Uuid;
 
@@ -147,6 +147,61 @@ pub async fn import_recipe_from_url(url: String) -> Result<RecipeImport, ServerF
 
     let state = app_state()?;
     service::import_from_url(&state.db, &url)
+        .await
+        .map_err(server_fn_error)
+}
+
+#[server]
+pub async fn get_recipe_drafts() -> Result<Vec<RecipeDraft>, ServerFnError> {
+    use crate::server::{app_state, server_fn_error};
+    use api::features::recipe::repository;
+
+    repository::drafts(&app_state()?.db)
+        .await
+        .map_err(server_fn_error)
+}
+
+#[server]
+pub async fn save_recipe_draft(
+    previous: Option<(Uuid, i32)>,
+    content: serde_json::Value,
+) -> Result<(), ServerFnError> {
+    use crate::server::{app_state, server_fn_error};
+    use api::features::recipe::repository;
+
+    repository::save_draft(&app_state()?.db, previous, content)
+        .await
+        .map_err(server_fn_error)
+}
+
+#[server]
+pub async fn delete_recipe_draft(id: Uuid, revision: i32) -> Result<(), ServerFnError> {
+    use crate::server::{app_state, server_fn_error};
+    use api::features::recipe::repository;
+
+    repository::remove_draft(&app_state()?.db, id, revision)
+        .await
+        .map_err(server_fn_error)
+}
+
+#[server]
+pub async fn import_ingredient_lines(
+    text: String,
+) -> Result<Vec<ImportedIngredient>, ServerFnError> {
+    use crate::server::{app_state, server_fn_error};
+    use api::features::recipe_import::service;
+
+    service::import_lines(&app_state()?.db, text)
+        .await
+        .map_err(server_fn_error)
+}
+
+#[server]
+pub async fn set_recipe_source(id: Uuid, source_url: Option<String>) -> Result<(), ServerFnError> {
+    use crate::server::{app_state, server_fn_error};
+    use api::features::recipe::repository;
+
+    repository::set_source_url(&app_state()?.db, id, source_url)
         .await
         .map_err(server_fn_error)
 }

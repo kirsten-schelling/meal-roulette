@@ -1,0 +1,10 @@
+.mr-shop-entry { position: sticky; top: 0; background: var(--mr-bg); z-index: 4; padding: .6rem 0; }
+.mr-shop-entry .mr-addcustom { align-items: end; margin: 0; }
+.mr-shop-entry .mr-field { flex: 1; min-width: 0; }
+.mr-shop-entry .mr-input { min-height: 44px; font-size: 1rem; }
+.mr-shop-entry .mr-sel__opt, .mr-preview-row { min-height: 44px; display:flex; align-items:center; }
+.mr-buy-again {display:flex;flex-wrap:wrap;gap:.45rem;margin:.7rem 0;}
+.mr-buy-again .mr-btn {white-space:normal; height:auto; min-height:44px;}
+@media(max-width:720px){.mr-shop-entry { top: 0; }}
+.mr-sleepbar .mr-input {max-width:6rem;min-height:44px;}
+.mr-shop-entry [role=status] {margin-top:.35rem;}

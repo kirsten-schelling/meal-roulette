@@ -1,23 +1,24 @@
-//! One recipe: its details in a summary panel, and its ingredient lines in a table that
-//! can be added to. The title, every detail and every line are edited in place by
-//! clicking them.
-
 use crate::components::ui::{
-    Alert, Button, ButtonVariant, ComboOption, ConfirmDialog, Icon, IconName, Spinner, Text, Tone,
+    ActionMenu, ActionMenuItem, Alert, Button, ButtonVariant, ComboOption, ConfirmDialog, Heading,
+    Icon, IconName, Spinner, Text, Tone,
 };
 use crate::features::ingredient::hooks::use_ingredient::use_get_ingredients;
 use crate::features::library::components::{ManageListsDialog, ManageTab};
+use crate::features::recipe::cadence::describe;
 use crate::features::recipe::components::ingredient_composer::{parse_qty, IngredientComposer};
 use crate::features::recipe::components::ingredient_line::RecipeLine;
 use crate::features::recipe::components::recipe_details::use_details_editor;
 use crate::features::recipe::components::recipe_fields::{options_from, use_recipe_catalogs};
-use crate::features::recipe::components::{CookMode, CopyRecipeDialog, IngredientTable};
+use crate::features::recipe::components::{
+    CookMode, CopyRecipeDialog, IngredientTable, SourceLink,
+};
 use crate::features::recipe::hooks::use_recipe::{
     add_recipe_ingredient, delete_recipe, use_get_recipe_detail,
 };
+use crate::features::shopping_list::components::AddToShop;
 use crate::features::unit::hooks::use_unit::use_get_units;
 use crate::hooks::use_toast::use_toast;
-use crate::models::{date_label, error_message};
+use crate::models::{amount_label, date_label, difficulty_label, error_message};
 use crate::router::Route;
 use dioxus::prelude::*;
 use domain::recipe_ingredient::RecipeIngredientEntry;
@@ -26,7 +27,7 @@ use uuid::Uuid;
 #[component]
 pub fn RecipePage(id: Uuid) -> Element {
     let mut detail = use_get_recipe_detail(id);
-    let ingredients = use_get_ingredients();
+    let mut ingredients = use_get_ingredients();
     let mut units = use_get_units();
     let catalogs = use_recipe_catalogs();
     let mut managing = use_signal(|| None as Option<ManageTab>);
@@ -34,6 +35,7 @@ pub fn RecipePage(id: Uuid) -> Element {
     let toast = use_toast();
     let navigator = use_navigator();
 
+    let mut editing = use_signal(|| false);
     let mut composing = use_signal(|| false);
     let mut adding_busy = use_signal(|| false);
     let mut copying = use_signal(|| false);
@@ -134,6 +136,16 @@ pub fn RecipePage(id: Uuid) -> Element {
         .map(|l| l.ingredient_name.to_lowercase())
         .collect();
     let added_on = date_label(recipe.created_at.date());
+    let source = loaded.overview.source_url.clone();
+    let mut summary = Vec::new();
+    if recipe.time_mins > 0 {
+        summary.push(format!("{} min", recipe.time_mins));
+    }
+    summary.push(format!("Serves {}", recipe.servings));
+    if recipe.difficulty > 0 {
+        summary.push(difficulty_label(i32::from(recipe.difficulty)).to_owned());
+    }
+    let summary = summary.join(" · ");
 
     rsx! {
         div { class: "mr-page",
@@ -143,8 +155,12 @@ pub fn RecipePage(id: Uuid) -> Element {
                         Icon { name: IconName::ArrowLeft }
                         "Recipes"
                     }
-                    {editor.title(&loaded.overview)}
-                    Text { muted: true, "Added {added_on} · Click anything to change it" }
+                    if editing() {
+                        {editor.title(&loaded.overview)}
+                    } else {
+                        Heading { level: 1, "{recipe.title}" }
+                    }
+                    Text { "{summary}" }
                 }
                 div { class: "mr-pagehead__actions",
                     Button { onclick: move |_| cooking.set(true),
@@ -153,62 +169,137 @@ pub fn RecipePage(id: Uuid) -> Element {
                     }
                     Button {
                         variant: ButtonVariant::Outline,
-                        onclick: move |_| copying.set(true),
-                        "Make a copy"
+                        onclick: move |_| editing.toggle(),
+                        if editing() {
+                            "Done editing"
+                        } else {
+                            "Edit"
+                        }
                     }
-                    Button {
-                        variant: ButtonVariant::Danger,
-                        onclick: move |_| confirm_delete.set(true),
-                        "Delete"
+                    ActionMenu { label: "More recipe actions".to_string(),
+                        ActionMenuItem { onclick: move |_| copying.set(true), "Make a copy" }
+                        ActionMenuItem {
+                            danger: true,
+                            onclick: move |_| confirm_delete.set(true),
+                            "Delete"
+                        }
                     }
                 }
             }
-
-            div { class: "mr-recipe-page",
-                section { class: "mr-card mr-recipe-page__summary",
-                    div { class: "mr-card__header", "Summary" }
-                    div { class: "mr-card__body", {editor.summary(&loaded.overview)} }
-                }
-
-                section { class: "mr-card mr-recipe-page__ingredients",
-                    div { class: "mr-card__header", "Ingredients ({line_count})" }
-                    div { class: "mr-card__body",
-                        IngredientTable {
-                            lines: loaded.ingredients.clone(),
-                            on_changed: move |_| detail.restart(),
-                        }
-                        if composing() {
-                            div { class: "mr-recipe-page__composer",
-                                IngredientComposer {
-                                    ingredient_options: ingredient_options.clone(),
-                                    unit_options: unit_options.clone(),
-                                    taken: taken.clone(),
-                                    busy: adding_busy(),
-                                    on_manage_units: move |_| managing.set(Some(ManageTab::Units)),
-                                    on_add: add_line,
-                                }
-                                Button {
-                                    variant: ButtonVariant::Ghost,
-                                    onclick: move |_| composing.set(false),
-                                    "Done adding"
-                                }
-                            }
-                        } else {
-                            button {
-                                r#type: "button",
-                                class: "mr-add-link",
-                                onclick: move |_| composing.set(true),
-                                Icon { name: IconName::Plus }
-                                "Add ingredient"
+            if editing() {
+                div { class: "mr-recipe-page mr-recipe-edit",
+                    section { class: "mr-card mr-recipe-page__summary",
+                        div { class: "mr-card__header", "Summary" }
+                        div { class: "mr-card__body",
+                            {editor.summary(&loaded.overview)}
+                            SourceLink {
+                                recipe_id: recipe.id,
+                                saved: source.clone(),
+                                on_saved: move |_| detail.restart(),
                             }
                         }
                     }
+
+                    section { class: "mr-card mr-recipe-page__ingredients",
+                        div { class: "mr-card__header", "Ingredients ({line_count})" }
+                        div { class: "mr-card__body",
+                            IngredientTable {
+                                lines: loaded.ingredients.clone(),
+                                on_changed: move |_| detail.restart(),
+                            }
+                            if composing() {
+                                div { class: "mr-recipe-page__composer",
+                                    IngredientComposer {
+                                        on_promoted: move |_| ingredients.restart(),
+                                        ingredient_options: ingredient_options.clone(),
+                                        unit_options: unit_options.clone(),
+                                        taken: taken.clone(),
+                                        busy: adding_busy(),
+                                        on_manage_units: move |_| managing.set(Some(ManageTab::Units)),
+                                        on_add: add_line,
+                                    }
+                                    Button {
+                                        variant: ButtonVariant::Ghost,
+                                        onclick: move |_| composing.set(false),
+                                        "Done adding"
+                                    }
+                                }
+                            } else {
+                                button {
+                                    r#type: "button",
+                                    class: "mr-add-link",
+                                    onclick: move |_| composing.set(true),
+                                    Icon { name: IconName::Plus }
+                                    "Add ingredient"
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                section { class: "mr-card mr-recipe-read",
+                    div { class: "mr-card__header",
+                        Heading { level: 2, "Ingredients ({line_count})" }
+                        if line_count > 0 {
+                            AddToShop { recipe_id: recipe.id }
+                        }
+                    }
+                    if line_count == 0 {
+                        div { class: "mr-card__body", "No ingredients yet. Choose Edit to add some." }
+                    }
+                    ul {
+                        for line in &loaded.ingredients {
+                            li { key: "{line.id}",
+                                div {
+                                    strong { "{line.ingredient_name}" }
+                                    if let Some(note) = &line.note {
+                                        p { "{note}" }
+                                    }
+                                    if line.is_optional {
+                                        em { "Optional" }
+                                    }
+                                }
+                                if line.qty.is_some() {
+                                    span { "{amount_label(line.qty, &line.unit)}" }
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(link) = source.as_deref() {
+                    a {
+                        class: "mr-backlink",
+                        href: link,
+                        target: "_blank",
+                        rel: "noopener noreferrer",
+                        "Original recipe ↗"
+                    }
+                }
+                details { class: "mr-card mr-recipe-extra",
+                    summary { "More details" }
+                    if let Some(name) = &loaded.overview.protein {
+                        p { "Main protein · {name}" }
+                    }
+                    if let Some(name) = &loaded.overview.cuisine {
+                        p { "Cuisine · {name}" }
+                    }
+                    if let Some(value) = recipe.healthiness {
+                        p { "Healthiness · {value}/5" }
+                    }
+                    div { class: "mr-tagcell",
+                        for tag in &loaded.overview.tags {
+                            crate::components::ui::Badge { "{tag.name}" }
+                        }
+                    }
+                    p { "Repeat · {describe(recipe.min_gap_weeks, recipe.max_gap_weeks)}" }
+                    p { "Added {added_on}" }
                 }
             }
         }
 
         if cooking() {
             CookMode {
+                source_url: source.clone(),
                 title: recipe.title.clone(),
                 ingredients: loaded.ingredients.clone(),
                 on_exit: move |_| cooking.set(false),
@@ -216,10 +307,7 @@ pub fn RecipePage(id: Uuid) -> Element {
         }
 
         if copying() {
-            CopyRecipeDialog {
-                recipe: recipe.clone(),
-                on_close: move |_| copying.set(false),
-            }
+            CopyRecipeDialog { recipe: recipe.clone(), on_close: move |_| copying.set(false) }
         }
 
         if confirm_delete() {

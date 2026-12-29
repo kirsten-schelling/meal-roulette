@@ -1,7 +1,3 @@
-//! The shell every page renders inside: a CSS-grid frame with the sidebar down
-//! the left and the routed page in the main column. Below 720px the sidebar is
-//! hidden and `MobileNav` (a top bar and slide-out drawer) takes over. No state of its own.
-
 use crate::components::layout::{MobileNav, NavEntry, Sidebar, UpdateBanner};
 use crate::components::toast_master::ToastMaster;
 use crate::components::ui::IconName;
@@ -12,31 +8,30 @@ use dioxus::prelude::*;
 #[component]
 pub fn AppLayout() -> Element {
     provide_app_update();
-
-    rsx! {
-        div { class: "mr-scope mr-shell",
-            ToastMaster {
-                Sidebar { primary: primary_entries(), manage: manage_entries() }
-                MobileNav { primary: primary_entries(), manage: manage_entries() }
-                main { class: "mr-main",
-                    UpdateBanner {}
-                    div { class: "mr-main__inner",
-                        // The current route's page renders here.
-                        Outlet::<Route> {}
+    let route = use_route::<Route>();
+    let navigator = use_navigator();
+    let landing = matches!(route, Route::Home {});
+    use_effect(move || {
+        if landing {
+            spawn(async move {
+                if let Ok(mobile) = document::eval(
+                    "return location.pathname === '/' && matchMedia('(max-width: 720px)').matches",
+                )
+                .await
+                {
+                    if mobile.as_bool() == Some(true) {
+                        navigator.replace(Route::ShoppingList {});
                     }
                 }
-            }
+            });
         }
-    }
-}
+    });
 
-/// The everyday links, in the order the sidebar lists them.
-fn primary_entries() -> Vec<NavEntry> {
-    vec![
+    let primary = vec![
         NavEntry {
-            icon: IconName::Dice,
-            label: "Roll",
-            to: Route::Roll {},
+            icon: IconName::Checklist,
+            label: "Shop",
+            to: Route::ShoppingList {},
         },
         NavEntry {
             icon: IconName::ChefHat,
@@ -44,26 +39,22 @@ fn primary_entries() -> Vec<NavEntry> {
             to: Route::Recipes {},
         },
         NavEntry {
-            icon: IconName::Checklist,
-            label: "Shopping List",
-            to: Route::ShoppingList {},
-        },
-        NavEntry {
-            icon: IconName::History,
-            label: "Cooking Log",
-            to: Route::CookingLog {},
-        },
-        NavEntry {
             icon: IconName::CalendarWeek,
-            label: "Planned Meals",
+            label: "Week",
             to: Route::PlannedMeals {},
         },
-    ]
-}
-
-/// Upkeep rather than daily use: shown quieter under a "Manage" heading.
-fn manage_entries() -> Vec<NavEntry> {
-    vec![
+        NavEntry {
+            icon: IconName::Dice,
+            label: "Roll",
+            to: Route::Roll {},
+        },
+    ];
+    let manage = vec![
+        NavEntry {
+            icon: IconName::History,
+            label: "Cooking log",
+            to: Route::CookingLog {},
+        },
         NavEntry {
             icon: IconName::Carrot,
             label: "Library",
@@ -81,5 +72,34 @@ fn manage_entries() -> Vec<NavEntry> {
             label: "Feedback",
             to: Route::Feedback {},
         },
-    ]
+    ];
+
+    let page = match &route {
+        Route::Home {} => "Home",
+        Route::RecipePage { .. } => "Recipe",
+        Route::PlanShoppingList { .. } => "Shopping list for week",
+        Route::PlanDetail { .. } => "Planned meals",
+        Route::Pantry {} => "Pantry",
+        Route::Showcase {} => "Component showcase",
+        _ => primary
+            .iter()
+            .chain(&manage)
+            .find(|entry| entry.active(&route))
+            .map_or("Meal Roulette", |entry| entry.label),
+    };
+
+    rsx! {
+        document::Title { "{page} · Meal Roulette" }
+        div { class: "mr-scope mr-shell",
+            ToastMaster {
+                a { class: "mr-skip", href: "#mr-content", "Skip to content" }
+                Sidebar { primary: primary.clone(), manage: manage.clone() }
+                MobileNav { primary, manage }
+                main { class: "mr-main", id: "mr-content", tabindex: "-1",
+                    UpdateBanner {}
+                    div { class: "mr-main__inner", Outlet::<Route> {} }
+                }
+            }
+        }
+    }
 }

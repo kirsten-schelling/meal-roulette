@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        DELETE FROM shopping_list_item\n        WHERE id = $1 AND shopping_list_id = $2 AND added_by_hand\n        RETURNING id, shopping_list_id, ingredient_id, unit_id, qty, is_purchased, note, shopping_item_id, created_at, updated_at\n        ",
+  "query": "\n        WITH done AS (\n          UPDATE shopping_source SET fulfilled=true WHERE line_id IN\n          (SELECT id FROM shopping_list_item WHERE shopping_list_id=$1 AND ingredient_id=$2 AND (is_purchased OR is_cleared))\n        )\n        INSERT INTO shopping_list_item (shopping_list_id, ingredient_id, unit_id, added_by_hand,wake_once)\n        SELECT $1, ingredient.id, ingredient.unit_id, true,true\n        FROM ingredient\n        WHERE ingredient.id = $2\n        ON CONFLICT ON CONSTRAINT uq_shopping_list_item\n        DO UPDATE SET added_by_hand = true, is_cleared = false, is_purchased = false,request_id=uuidv7(),wake_once=true,\n        qty=CASE WHEN shopping_list_item.is_purchased THEN NULL ELSE shopping_list_item.qty END,\n        note=CASE WHEN shopping_list_item.is_purchased THEN NULL ELSE shopping_list_item.note END\n        RETURNING id, shopping_list_id, ingredient_id, unit_id, qty, is_purchased, note, shopping_item_id, created_at, updated_at\n        ",
   "describe": {
     "columns": [
       {
@@ -133,5 +133,5 @@
       false
     ]
   },
-  "hash": "8a72cb2d486e512433c68a498cd4812eae1b5f7b2229829e0750a3bed16ba0c0"
+  "hash": "6882ee16fb7fa6e480ab40cb548e4d3e7096467d51720f6d514c0fbd101b294c"
 }

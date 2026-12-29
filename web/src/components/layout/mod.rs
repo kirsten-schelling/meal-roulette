@@ -1,6 +1,6 @@
 //! App shell — the persistent frame around every routed page. `AppLayout`
 //! composes `Sidebar` (brand, section nav, palette and theme controls) on wide screens
-//! and `MobileNav` (top bar plus a slide-out drawer) on narrow ones around a
+//! and `MobileNav` (bottom tabs and More) on narrow ones around a
 //! routed `<Outlet/>`. Styling lives in `assets/primitives.css` under "APP SHELL".
 
 pub mod app_layout;

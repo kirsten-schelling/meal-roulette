@@ -1,6 +1,6 @@
 use crate::components::difficulty_badge::DifficultyBadge;
 use crate::components::ui::{Badge, Icon, IconName};
-use crate::features::recipe::page::healthiness_badge;
+use crate::models::date_label;
 use crate::router::Route;
 use dioxus::prelude::*;
 use domain::recipe::RecipeOverview;
@@ -30,7 +30,7 @@ fn initial(title: &str) -> String {
 }
 
 /// One recipe as a card: a generated cuisine-coloured placeholder, the title in
-/// display type, time and difficulty, healthiness and up to three tags. The
+/// display type, time and difficulty, last cooked and up to three tags. The
 /// whole card opens the recipe; in select mode a tap ticks it instead.
 #[component]
 pub fn RecipeCard(
@@ -84,7 +84,10 @@ pub fn RecipeCard(
                     }
                 }
             }
-            div { class: "{art_class}", style: "{art_style}", aria_hidden: "true",
+            div {
+                class: "{art_class}",
+                style: "{art_style}",
+                aria_hidden: "true",
                 span { class: "mr-recipecard__initial", "{initial(&recipe.title)}" }
                 if let Some(cuisine) = overview.cuisine.as_deref() {
                     span { class: "mr-recipecard__cuisine", "{cuisine}" }
@@ -103,9 +106,15 @@ pub fn RecipeCard(
                     }
                 }
                 div { class: "mr-recipecard__meta",
-                    span { class: "mr-recipecard__time", "{recipe.time_mins} min" }
+                    if recipe.time_mins > 0 {
+                        span { class: "mr-recipecard__time", "{recipe.time_mins} min" }
+                    }
                     DifficultyBadge { difficulty: recipe.difficulty }
-                    {healthiness_badge(recipe.healthiness)}
+                    if let Some(date) = overview.last_cooked {
+                        span { "Last cooked {date_label(date)}" }
+                    } else {
+                        span { "Never cooked" }
+                    }
                 }
                 if !overview.tags.is_empty() {
                     div { class: "mr-tagcell",

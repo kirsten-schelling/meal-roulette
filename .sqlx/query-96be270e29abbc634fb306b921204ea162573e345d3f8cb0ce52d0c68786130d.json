@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        DELETE FROM shopping_list_item\n        WHERE shopping_list_id = $1 AND ingredient_id IS NULL AND is_purchased\n        RETURNING id\n        ",
+  "query": "SELECT id FROM shopping_list WHERE id=$1 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "shopping_list_item",
+            "table": "shopping_list",
             "name": "id"
           }
         }
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "bb3458c9e9c28374ea9533dd404d58aa86bd04d45c59cb2be6d50bdd7482255e"
+  "hash": "96be270e29abbc634fb306b921204ea162573e345d3f8cb0ce52d0c68786130d"
 }

@@ -31,6 +31,7 @@ pub struct ShoppingListLine {
     pub ingredient_id: Option<Uuid>,
     /// The ingredient's name, or the text of a free-text line.
     pub ingredient: String,
+    pub shopping_item_id: Option<Uuid>,
     pub qty: Option<Decimal>,
     /// Empty for a free-text line.
     pub unit: String,

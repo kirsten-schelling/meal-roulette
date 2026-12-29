@@ -1,8 +1,7 @@
 use crate::components::ui::{
-    Alert, Button, ButtonVariant, Input, Modal, Select, SelectOption, Spinner, Tone,
+    Alert, Button, ButtonVariant, Modal, Select, SelectOption, Spinner, Tone,
 };
 use crate::features::ingredient::hooks::use_ingredient::update_ingredients;
-use crate::features::ingredient::parse::parse_purchase_size;
 use crate::features::shopping_list::hooks::use_shopping_categories::use_shopping_categories;
 use crate::features::unit::hooks::use_unit::use_get_units;
 use crate::models::error_message;
@@ -22,7 +21,7 @@ fn id_change(value: &str) -> FieldChange<Option<Uuid>> {
     }
 }
 
-/// Sets the unit, purchase size and shopping category of every ingredient in `ids` at
+/// Sets the unit and shopping category of every ingredient in `ids` at
 /// once. Each field starts on "leave as is", so only what is changed here changes.
 #[component]
 pub fn BulkIngredientDialog(
@@ -33,7 +32,6 @@ pub fn BulkIngredientDialog(
     let units = use_get_units();
     let categories = use_shopping_categories();
     let mut unit = use_signal(|| KEEP.to_string());
-    let mut purchase_size = use_signal(String::new);
     let mut category = use_signal(|| KEEP.to_string());
     let mut saving = use_signal(|| false);
     let mut error = use_signal(|| None as Option<String>);
@@ -59,27 +57,17 @@ pub fn BulkIngredientDialog(
         );
     }
 
-    let size_check = parse_purchase_size(&purchase_size());
-    let changes = match &size_check {
-        Ok(size) => Some(BulkIngredientUpdate {
-            unit_id: id_change(&unit()),
-            purchase_size: size.map_or(FieldChange::Keep, FieldChange::Set),
-            shopping_category_id: id_change(&category()),
-        }),
-        Err(_) => None,
+    let changes = BulkIngredientUpdate {
+        unit_id: id_change(&unit()),
+        purchase_size: FieldChange::Keep,
+        shopping_category_id: id_change(&category()),
     };
-    let unchanged = changes.as_ref().is_some_and(|c| {
-        c.unit_id == FieldChange::Keep
-            && c.purchase_size == FieldChange::Keep
-            && c.shopping_category_id == FieldChange::Keep
-    });
     let count = ids.len();
-    let can_save = changes.is_some() && !unchanged;
+    let can_save =
+        changes.unit_id != FieldChange::Keep || changes.shopping_category_id != FieldChange::Keep;
 
     let save = move |_| {
-        let Some(changes) = changes.clone() else {
-            return;
-        };
+        let changes = changes.clone();
         if saving() {
             return;
         }
@@ -108,14 +96,6 @@ pub fn BulkIngredientDialog(
                     options: unit_options,
                     onchange: move |v: String| unit.set(v),
                 }
-                Input {
-                    label: "Purchase size".to_string(),
-                    kind: "number".to_string(),
-                    value: purchase_size(),
-                    oninput: move |e: FormEvent| purchase_size.set(e.value()),
-                    placeholder: "Leave as is".to_string(),
-                    error: size_check.clone().err(),
-                }
                 Select {
                     label: "Shopping category".to_string(),
                     value: category(),
@@ -123,6 +103,11 @@ pub fn BulkIngredientDialog(
                     onchange: move |v: String| category.set(v),
                 }
 
+                if can_save {
+                    p {
+                        "Changes apply to all {count} selected ingredients. Recipe quantities stay the same."
+                    }
+                }
                 if let Some(msg) = error() {
                     Alert { tone: Tone::Red, title: "Couldn't save the changes", "{msg}" }
                 }

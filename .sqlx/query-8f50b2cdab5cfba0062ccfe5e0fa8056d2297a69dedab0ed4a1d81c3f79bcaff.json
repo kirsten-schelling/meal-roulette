@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT id, name, shopping_category_id\n        FROM shopping_item\n        ORDER BY lower(name)\n        ",
+  "query": "\n        SELECT id, name, shopping_category_id, ingredient_id\n        FROM shopping_item\n        ORDER BY lower(name)\n        ",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,17 @@
             "name": "shopping_category_id"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "ingredient_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "shopping_item",
+            "name": "ingredient_id"
+          }
+        }
       }
     ],
     "parameters": {
@@ -43,8 +54,9 @@
     "nullable": [
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "031e4a7b0587f868de3cf6fa06f2ef7735ac7351c99df68408c46de30a162864"
+  "hash": "8f50b2cdab5cfba0062ccfe5e0fa8056d2297a69dedab0ed4a1d81c3f79bcaff"
 }

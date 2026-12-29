@@ -200,12 +200,12 @@ mod tests {
     }
 
     #[test]
-    fn phone_status_bar_colour_is_the_top_bar_colour() {
+    fn phone_status_bar_colour_is_the_navigation_colour() {
         let css = include_str!("../../assets/primitives.css");
         let phone = &css[css.find("@media (max-width: 720px)").unwrap()..];
-        let topbar = &phone[phone.find(".mr-topbar {").unwrap()..];
-        let topbar = &topbar[..topbar.find('}').unwrap()];
-        assert!(topbar.contains("background: var(--mr-chrome);"));
+        let navigation = &phone[phone.find(".mr-mobile-nav {").unwrap()..];
+        let navigation = &navigation[..navigation.find('}').unwrap()];
+        assert!(navigation.contains("background: var(--mr-chrome);"));
         assert!(phone.contains("--mr-chrome: var(--mr-surface);"));
         assert!(css.contains("--mr-chrome:     var(--mr-bg);"));
     }

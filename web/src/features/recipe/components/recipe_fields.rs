@@ -38,6 +38,14 @@ pub fn positive_count(value: &str, name: &str) -> Result<i16, String> {
     }
 }
 
+pub(super) fn optional_time(value: &str) -> Result<i16, String> {
+    if value.trim().is_empty() {
+        Ok(0)
+    } else {
+        positive_count(value, "Time")
+    }
+}
+
 /// The catalogs a recipe's lookup fields pick from. The form's owner holds them so it can
 /// refetch after the manage-lists dialog closes.
 #[derive(Clone, Copy)]
@@ -82,9 +90,9 @@ impl RecipeCatalogs {
 }
 
 /// What the form holds, compared against how it started to tell whether anything changed.
-#[derive(Clone, PartialEq)]
-struct Snapshot {
-    title: String,
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(super) struct Snapshot {
+    pub(super) title: String,
     difficulty: i16,
     time_mins: String,
     servings: String,
@@ -109,7 +117,7 @@ impl Snapshot {
         match initial {
             None => Snapshot {
                 title: String::new(),
-                difficulty: 3,
+                difficulty: 0,
                 time_mins: String::new(),
                 servings: "2".to_string(),
                 healthiness: None,
@@ -122,7 +130,11 @@ impl Snapshot {
             Some(o) => Snapshot {
                 title: o.recipe.title.clone(),
                 difficulty: o.recipe.difficulty,
-                time_mins: o.recipe.time_mins.to_string(),
+                time_mins: if o.recipe.time_mins > 0 {
+                    o.recipe.time_mins.to_string()
+                } else {
+                    String::new()
+                },
                 servings: o.recipe.servings.to_string(),
                 healthiness: o.recipe.healthiness,
                 min_gap_weeks: o.recipe.min_gap_weeks,
@@ -175,8 +187,11 @@ pub fn use_recipe_form(initial: Option<RecipeOverview>) -> RecipeForm {
 
 impl RecipeForm {
     /// Refills every field from `overview`, so an edit starts from what is saved now.
-    pub fn load(mut self, overview: &RecipeOverview) {
-        let start = Snapshot::starting(Some(overview));
+    pub fn load(self, overview: &RecipeOverview) {
+        self.restore(Snapshot::starting(Some(overview)));
+    }
+
+    pub(super) fn restore(mut self, start: Snapshot) {
         self.title.set(start.title.clone());
         self.difficulty.set(start.difficulty);
         self.time_mins.set(start.time_mins.clone());
@@ -210,7 +225,7 @@ impl RecipeForm {
         self.baseline.set(self.snapshot());
     }
 
-    fn snapshot(&self) -> Snapshot {
+    pub(super) fn snapshot(&self) -> Snapshot {
         Snapshot {
             title: (self.title)(),
             difficulty: (self.difficulty)(),
@@ -243,7 +258,7 @@ impl RecipeForm {
         if !cuisine.is_resolved() && !cuisine.query.trim().is_empty() {
             missing.push("A cuisine picked from the list, or Enter to create it".to_string());
         }
-        if let Err(e) = positive_count(&(self.time_mins)(), "Time") {
+        if let Err(e) = optional_time(&(self.time_mins)()) {
             missing.push(e);
         }
         if let Err(e) = positive_count(&(self.servings)(), "Servings") {
@@ -265,7 +280,7 @@ impl RecipeForm {
         Some(Parts {
             title: (self.title)().trim().to_string(),
             difficulty: (self.difficulty)(),
-            time_mins: positive_count(&(self.time_mins)(), "Time").ok()?,
+            time_mins: optional_time(&(self.time_mins)()).ok()?,
             servings: positive_count(&(self.servings)(), "Servings").ok()?,
             healthiness: (self.healthiness)(),
             min_gap_weeks: (self.min_gap_weeks)(),
@@ -284,6 +299,8 @@ impl RecipeForm {
     pub fn new_recipe(&self, ingredients: Vec<RecipeIngredientEntry>) -> Option<NewRecipe> {
         let p = self.parts()?;
         Some(NewRecipe {
+            source_url: None,
+            from_draft: None,
             household_id: None,
             title: p.title,
             difficulty: p.difficulty,
@@ -357,7 +374,7 @@ pub fn RecipeFields(
     } = form;
 
     let time_error = time_touched()
-        .then(|| positive_count(&time_mins(), "Time").err())
+        .then(|| optional_time(&time_mins()).err())
         .flatten();
     let servings_error = servings_touched()
         .then(|| positive_count(&servings(), "Servings").err())
@@ -382,43 +399,9 @@ pub fn RecipeFields(
                 manage_label: "Manage proteins…".to_string(),
                 on_manage: move |_| on_manage.call(ManageTab::Proteins),
             }
-            Combobox {
-                label: "Cuisine".to_string(),
-                placeholder: "Search, or type a new one and press Enter…".to_string(),
-                options: cuisine_options.clone(),
-                picker: cuisine,
-                manage_label: "Manage cuisines…".to_string(),
-                on_manage: move |_| on_manage.call(ManageTab::Cuisines),
-            }
-            Rating {
-                label: "Difficulty".to_string(),
-                value: Some(difficulty()),
-                scale: RatingScale::HighIsBad,
-                onchange: move |n: i16| difficulty.set(n),
-            }
-            Rating {
-                label: "Healthiness".to_string(),
-                value: healthiness(),
-                scale: RatingScale::HighIsGood,
-                onchange: move |n: i16| healthiness.set(Some(n)),
-                on_clear: move |_| healthiness.set(None),
-            }
-            Input {
-                label: "Time (mins)".to_string(),
-                kind: "number".to_string(),
-                value: time_mins(),
-                required: true,
-                oninput: move |e: FormEvent| {
-                    time_mins.set(e.value());
-                    time_touched.set(true);
-                },
-                onblur: move |_| time_touched.set(true),
-                placeholder: "e.g. 25".to_string(),
-                error: time_error,
-            }
             Input {
                 label: "Servings".to_string(),
-                kind: "number".to_string(),
+                inputmode: "numeric".to_string(),
                 value: servings(),
                 required: true,
                 oninput: move |e: FormEvent| {
@@ -429,16 +412,55 @@ pub fn RecipeFields(
                 error: servings_error,
             }
         }
-        TagPicker {
-            label: "Tags".to_string(),
-            options: tag_options.clone(),
-            selected: tags,
-            on_manage: move |_| on_manage.call(ManageTab::Tags),
-        }
-        CadencePicker {
-            label: "How often".to_string(),
-            min_weeks: min_gap_weeks,
-            max_weeks: max_gap_weeks,
+        details { class: "mr-recipe-extra",
+            summary { "Optional details · Time, difficulty, cuisine and more" }
+            div { class: "mr-form-grid",
+                Rating {
+                    label: "Difficulty".to_string(),
+                    value: (difficulty() > 0).then_some(difficulty()),
+                    on_clear: move |_| difficulty.set(0),
+                    scale: RatingScale::HighIsBad,
+                    onchange: move |n: i16| difficulty.set(n),
+                }
+                Input {
+                    label: "Time (mins)".to_string(),
+                    inputmode: "numeric".to_string(),
+                    value: time_mins(),
+                    oninput: move |e: FormEvent| {
+                        time_mins.set(e.value());
+                        time_touched.set(true);
+                    },
+                    onblur: move |_| time_touched.set(true),
+                    placeholder: "e.g. 25".to_string(),
+                    error: time_error,
+                }
+                Combobox {
+                    label: "Cuisine".to_string(),
+                    placeholder: "Search, or type a new one and press Enter…".to_string(),
+                    options: cuisine_options.clone(),
+                    picker: cuisine,
+                    manage_label: "Manage cuisines…".to_string(),
+                    on_manage: move |_| on_manage.call(ManageTab::Cuisines),
+                }
+                Rating {
+                    label: "Healthiness".to_string(),
+                    value: healthiness(),
+                    scale: RatingScale::HighIsGood,
+                    onchange: move |n: i16| healthiness.set(Some(n)),
+                    on_clear: move |_| healthiness.set(None),
+                }
+            }
+            TagPicker {
+                label: "Tags".to_string(),
+                options: tag_options.clone(),
+                selected: tags,
+                on_manage: move |_| on_manage.call(ManageTab::Tags),
+            }
+            CadencePicker {
+                label: "How often".to_string(),
+                min_weeks: min_gap_weeks,
+                max_weeks: max_gap_weeks,
+            }
         }
     }
 }

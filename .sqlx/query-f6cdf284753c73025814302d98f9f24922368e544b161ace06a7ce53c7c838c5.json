@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO shopping_list_item(shopping_list_id,ingredient_id,unit_id,wake_once)\n      SELECT $1,id,unit_id,true FROM ingredient WHERE id=ANY($2) ORDER BY id\n      ON CONFLICT ON CONSTRAINT uq_shopping_list_item DO UPDATE SET request_id=uuidv7(),wake_once=true,is_purchased=false,is_cleared=false,\n      added_by_hand=shopping_list_item.added_by_hand AND NOT shopping_list_item.is_purchased,\n      qty=CASE WHEN shopping_list_item.is_purchased THEN NULL ELSE shopping_list_item.qty END\n      WHERE NOT shopping_list_item.is_purchased OR shopping_list_item.is_cleared\n      RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "shopping_list_item",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f6cdf284753c73025814302d98f9f24922368e544b161ace06a7ce53c7c838c5"
+}

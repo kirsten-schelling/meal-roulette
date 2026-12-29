@@ -1,4 +1,4 @@
-use crate::components::ui::{Button, ButtonVariant, Size, Text};
+use crate::components::ui::{Button, ButtonVariant, Input, Size, Text};
 use dioxus::prelude::*;
 use domain::slept_ingredient::MAX_SLEEP_WEEKS;
 
@@ -34,17 +34,13 @@ pub fn SleepBar(
                     "{count} items to sleep"
                 }
             }
-            label { class: "mr-sleepbar",
-                span { "Sleep for" }
-                input {
-                    class: "mr-input mr-sleepbar__weeks",
-                    r#type: "number",
-                    min: "1",
-                    max: "{MAX_SLEEP_WEEKS}",
-                    value: "{weeks}",
+            div { class: "mr-sleepbar",
+                Input {
+                    label: format!("Sleep for ({unit})"),
+                    inputmode: "numeric".to_string(),
+                    value: weeks(),
                     oninput: move |e: FormEvent| weeks.set(e.value()),
                 }
-                span { "{unit}" }
             }
             Button {
                 variant: ButtonVariant::Solid,

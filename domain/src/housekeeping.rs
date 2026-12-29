@@ -23,6 +23,4 @@ pub enum Finding {
         kind: LookupKind,
         pairs: Vec<(String, String)>,
     },
-    /// Ingredients with no purchase size set.
-    MissingPurchaseSize { names: Vec<String> },
 }

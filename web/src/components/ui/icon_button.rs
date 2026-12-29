@@ -21,6 +21,7 @@ pub fn IconButton(
             r#type: "button",
             class: "{cls}",
             aria_label: "{label}",
+            title: "{label}",
             onclick: move |e| onclick.call(e),
             {children}
         }

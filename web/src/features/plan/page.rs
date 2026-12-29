@@ -4,9 +4,7 @@
 //! active plan; `/planned-meals/:id` shows any plan, e.g. one opened from the
 //! history. Both render the same view.
 
-use crate::components::ui::{
-    Alert, Badge, Button, ButtonVariant, Heading, Icon, IconName, Spinner, Text, Tone,
-};
+use crate::components::ui::{Alert, Badge, Heading, Icon, IconName, Spinner, Text, Tone};
 use crate::features::history::components::FavouriteStar;
 use crate::features::history::format::{dinner_count, rolled_label};
 use crate::features::history::hooks::use_local_offset::use_local_offset;
@@ -14,7 +12,7 @@ use crate::features::plan::components::{DayCard, ScheduleCard, SwapRecipeDialog}
 use crate::features::plan::hooks::use_plan::{
     reroll_planned_meal, schedule_plan, schedule_planned_meal, set_plan_favourite, use_get_plan,
 };
-use crate::features::shopping_list::hooks::use_shopping_list::ensure_shopping_list;
+use crate::features::shopping_list::components::AddToShop;
 use crate::hooks::use_toast::use_toast;
 use crate::hooks::use_today::use_today;
 use crate::models::{date_label, day_label, dinner_day_label, error_message};
@@ -73,27 +71,30 @@ fn PlanView(id: ReadSignal<Option<Uuid>>) -> Element {
     let offset = use_local_offset();
     let today = use_today();
     let toast = use_toast();
-    let navigator = use_navigator();
+
     // The day whose re-roll is in flight, so its button shows a spinner.
     let mut rerolling = use_signal(|| None as Option<Uuid>);
     // The day being swapped; `Some` mounts the recipe picker.
     let mut swapping = use_signal(|| None as Option<PlannedMealDetail>);
     let mut starring = use_signal(|| false);
-    let mut opening_list = use_signal(|| false);
+
     // The dinner whose move is in flight, and whether the whole plan is being placed.
     let mut moving = use_signal(|| None as Option<Uuid>);
     let mut placing = use_signal(|| false);
     // The dinner being dragged to another day.
     let mut dragging = use_signal(|| None as Option<Uuid>);
 
-    let mut reroll = move |id: Uuid| {
+    let mut history = use_signal(std::collections::HashMap::<Uuid, Vec<Uuid>>::new);
+    let mut reroll = move |id: Uuid, recipe_id: Uuid| {
         if rerolling().is_some() {
             return;
         }
         rerolling.set(Some(id));
         spawn(async move {
-            match reroll_planned_meal(id).await {
+            let previous = history.read().get(&id).cloned().unwrap_or_default();
+            match reroll_planned_meal(id, previous).await {
                 Ok(meal) => {
+                    history.write().entry(id).or_default().push(recipe_id);
                     plan.restart();
                     toast.show(
                         Some("Re-rolled".to_string()),
@@ -130,29 +131,6 @@ fn PlanView(id: ReadSignal<Option<Uuid>>) -> Element {
                 ),
             }
             starring.set(false);
-        });
-    };
-
-    // Leaves `opening_list` set on success: the page is navigating away.
-    let mut open_shopping_list = move |plan_id: Uuid| {
-        if opening_list() {
-            return;
-        }
-        opening_list.set(true);
-        spawn(async move {
-            match ensure_shopping_list(plan_id).await {
-                Ok(_) => {
-                    navigator.push(Route::PlanShoppingList { plan_id });
-                }
-                Err(e) => {
-                    toast.show(
-                        Some("Couldn't make the shopping list".to_string()),
-                        error_message(&e),
-                        Tone::Red,
-                    );
-                    opening_list.set(false);
-                }
-            }
         });
     };
 
@@ -241,11 +219,6 @@ fn PlanView(id: ReadSignal<Option<Uuid>>) -> Element {
             toggle_favourite(plan_id, !is_favourite);
         }
     };
-    let list_click = move |_: MouseEvent| {
-        if let Some((plan_id, _)) = shown {
-            open_shopping_list(plan_id);
-        }
-    };
     // Recipes already on the plan, so the swap picker can leave them out.
     let taken: Vec<Uuid> = detail
         .map(|d| d.meals.iter().map(|m| m.recipe_id).collect())
@@ -273,14 +246,13 @@ fn PlanView(id: ReadSignal<Option<Uuid>>) -> Element {
                     }
                 }
                 div { class: "mr-pagehead__actions",
-                    if detail.is_some() {
-                        Button {
-                            variant: ButtonVariant::Solid,
-                            loading: opening_list(),
-                            onclick: list_click,
-                            Icon { name: IconName::Checklist }
-                            "Shopping list"
-                        }
+                    Link {
+                        class: "mr-btn mr-btn--solid mr-btn--md",
+                        to: Route::ShoppingList {},
+                        "Shopping list"
+                    }
+                    if let Some((plan_id, _)) = shown {
+                        AddToShop { plan_id }
                     }
                     Link {
                         to: Route::Roll {},
@@ -312,7 +284,9 @@ fn PlanView(id: ReadSignal<Option<Uuid>>) -> Element {
                 },
                 Some(Ok(None)) => rsx! {
                     div { class: "mr-empty",
-                        div { class: "mr-empty__icon", Icon { name: IconName::Dice } }
+                        div { class: "mr-empty__icon",
+                            Icon { name: IconName::Dice }
+                        }
                         Heading { level: 3, "No week rolled yet" }
                         Text { muted: true, "Spin the roller and your dinners land here. Archived weeks are in History." }
                         div { class: "mr-empty__actions",
@@ -336,7 +310,8 @@ fn PlanView(id: ReadSignal<Option<Uuid>>) -> Element {
                                     drop_ready: dragging().is_some_and(|from| from != meal.id),
                                     on_reroll: {
                                         let id = meal.id;
-                                        move |_| reroll(id)
+                                        let recipe_id = meal.recipe_id;
+                                        move |_| reroll(id, recipe_id)
                                     },
                                     on_swap: {
                                         let meal = meal.clone();

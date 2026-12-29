@@ -74,7 +74,14 @@ async fn solve(pool: &PgPool, request: &RollRequest) -> Result<Rolled, AppError>
         .filter(|day| !pinned.contains_key(day))
         .collect();
     let pinned_rows: Vec<&Vec<i32>> = pinned.values().map(|&i| &grid.rows[i]).collect();
-    if pins_exceed_a_required_maximum(&grid.requirements(), &pinned_rows) {
+    let pin_outside_limits = request.constraints.day_limits.as_ref().is_some_and(|plan| {
+        pinned.iter().any(|(&day, &i)| {
+            slot_limits_for(plan, day)
+                .iter()
+                .any(|limit| !limit.allows(&grid.rows[i]))
+        })
+    });
+    if pin_outside_limits || pins_exceed_a_required_maximum(&grid.requirements(), &pinned_rows) {
         return Err(suggest_unpinning(
             solver_error(SolveError::Unsatisfiable),
             &request.pinned,
@@ -199,6 +206,7 @@ async fn store_plan(
         )
         .await?;
     }
+    crate::features::shopping_list::current::add_week(&mut tx, plan.household_id, plan.id).await?;
     tx.commit().await?;
     Ok(meal_plan::repository::get_detail(pool, plan.id).await?)
 }
@@ -312,7 +320,7 @@ async fn pick_open_days(
     grid: &Grid,
     recipes: &[Recipe],
     kept: &HashSet<Uuid>,
-    replaced: Option<Uuid>,
+    replaced: Option<(Uuid, &[Uuid])>,
     day_limits: Option<&DayLimitPlan>,
     open_days: &[usize],
     seed: u64,
@@ -339,7 +347,7 @@ fn open_problem(
     grid: &Grid,
     recipes: &[Recipe],
     kept: &HashSet<Uuid>,
-    replaced: Option<Uuid>,
+    replaced: Option<(Uuid, &[Uuid])>,
     day_limits: Option<&DayLimitPlan>,
     open_days: &[usize],
     seed: u64,
@@ -350,18 +358,40 @@ fn open_problem(
         .filter(|(r, _)| kept.contains(&r.id))
         .map(|(_, row)| row)
         .collect();
-    let candidates: Vec<usize> = recipes
+    let mut candidates: Vec<usize> = recipes
         .iter()
         .enumerate()
-        .filter(|(_, r)| !kept.contains(&r.id) && Some(r.id) != replaced)
+        .filter(|(_, r)| !kept.contains(&r.id) && replaced.is_none_or(|(id, _)| r.id != id))
         .map(|(i, _)| i)
         .collect();
+    let requirements = residual(&grid.requirements(), &kept_rows);
+    let slot_limits = day_limits
+        .map(|plan| open_slot_limits(plan, open_days))
+        .unwrap_or_default();
+    if let Some((_, previous)) = replaced {
+        // Rank only eligible replacements so a blocked unseen recipe cannot prevent a repeat.
+        candidates.retain(|&i| {
+            let row = &grid.rows[i];
+            slot_limits.iter().all(|limit| limit.allows(row))
+                && requirements.iter().all(|rule| {
+                    rule.importance != solver::Importance::Required
+                        || rule.is_met(u32::from(rule.matches(row)))
+                })
+        });
+        let last_seen: HashMap<_, _> = previous
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| (id, i))
+            .collect();
+        let rank = |i: usize| last_seen.get(&recipes[i].id).copied();
+        if let Some(oldest) = candidates.iter().map(|&i| rank(i)).min() {
+            candidates.retain(|&i| rank(i) == oldest);
+        }
+    }
     let problem = Problem {
         recipes: candidates.iter().map(|&i| grid.rows[i].clone()).collect(),
-        requirements: residual(&grid.requirements(), &kept_rows),
-        slot_limits: day_limits
-            .map(|plan| open_slot_limits(plan, open_days))
-            .unwrap_or_default(),
+        requirements,
+        slot_limits,
         num_to_pick: open_days.len(),
         seed,
     };
@@ -372,7 +402,11 @@ fn open_problem(
 /// the other days stay fixed, the candidate pool excludes every recipe already
 /// on the plan, and only the part of each rule those days leave open is asked
 /// of the new pick.
-pub async fn reroll(pool: &PgPool, planned_meal_id: Uuid) -> Result<PlannedMealDetail, AppError> {
+pub async fn reroll(
+    pool: &PgPool,
+    planned_meal_id: Uuid,
+    previous: &[Uuid],
+) -> Result<PlannedMealDetail, AppError> {
     refuse_if_cooked(pool, planned_meal_id).await?;
     let meal = planned_meal::repository::get_detail(pool, planned_meal_id).await?;
     let plan = meal_plan::repository::get(pool, meal.meal_plan_id).await?;
@@ -391,7 +425,7 @@ pub async fn reroll(pool: &PgPool, planned_meal_id: Uuid) -> Result<PlannedMealD
         &grid,
         &recipes,
         &kept,
-        Some(meal.recipe_id),
+        Some((meal.recipe_id, previous)),
         plan.constraints.day_limits.as_ref(),
         &[day],
         fresh_seed() as u64,
@@ -440,7 +474,7 @@ pub async fn reroll_preview(
         &grid,
         &recipes,
         &kept,
-        Some(replaced),
+        Some((replaced, &request.previous)),
         request.constraints.day_limits.as_ref(),
         &[day],
         fresh_seed() as u64,
@@ -497,6 +531,13 @@ fn fitting_rows(
     day_limits: Option<&DayLimitPlan>,
     num_days: usize,
 ) -> usize {
+    let by_day: Vec<_> = (0..num_days)
+        .map(|day| {
+            day_limits
+                .map(|plan| slot_limits_for(plan, day))
+                .unwrap_or_default()
+        })
+        .collect();
     let banned: Vec<&Requirement> = requirements
         .iter()
         .filter(|r| r.importance == solver::Importance::Required && r.at_most == Some(0))
@@ -504,16 +545,9 @@ fn fitting_rows(
     rows.iter()
         .filter(|row| !banned.iter().any(|r| r.matches(row)))
         .filter(|row| {
-            day_limits.is_none_or(|plan| {
-                (0..num_days).any(|day| {
-                    let limits = plan.limits_for(day);
-                    let (low, high) = limits.levels();
-                    (i32::from(low)..=i32::from(high)).contains(&row[DIFFICULTY])
-                        && limits
-                            .max_time_mins
-                            .is_none_or(|max| row[TIME] <= i32::try_from(max).unwrap_or(i32::MAX))
-                })
-            })
+            by_day
+                .iter()
+                .any(|limits| limits.iter().all(|limit| limit.allows(row)))
         })
         .count()
 }
@@ -547,7 +581,7 @@ fn slot_limits_for(plan: &DayLimitPlan, day: usize) -> Vec<SlotLimit> {
     let limits = plan.limits_for(day);
     let (low, high) = limits.levels();
     let mut slot_limits = Vec::new();
-    if (low, high) != (1, 5) {
+    if limits.min_difficulty.is_some() || limits.max_difficulty.is_some() {
         slot_limits.push(SlotLimit {
             day,
             attribute: DIFFICULTY,
@@ -559,7 +593,7 @@ fn slot_limits_for(plan: &DayLimitPlan, day: usize) -> Vec<SlotLimit> {
         slot_limits.push(SlotLimit {
             day,
             attribute: TIME,
-            low: 0,
+            low: 1,
             high: i32::try_from(max).unwrap_or(i32::MAX),
         });
     }
@@ -784,11 +818,28 @@ impl Grid {
     }
 
     fn requirements(&self) -> Vec<Requirement> {
-        self.rules
+        let mut requirements: Vec<_> = self
+            .rules
             .iter()
             .map(|(_, _, r)| *r)
             .chain(self.gaps.iter().copied())
-            .collect()
+            .collect();
+        // An unknown difficulty cannot establish that a required band maximum holds.
+        if requirements.iter().any(|r| {
+            r.attribute == DIFFICULTY
+                && r.importance == solver::Importance::Required
+                && r.at_most.is_some()
+        }) {
+            requirements.push(counted(
+                DIFFICULTY,
+                0,
+                0,
+                0,
+                Bound::AtMost,
+                Importance::Required,
+            ));
+        }
+        requirements
     }
 
     /// How many of the `picks` (indexes into the recipes) match each rule.
@@ -1340,6 +1391,57 @@ mod tests {
     }
 
     #[test]
+    fn rerolls_exhaust_eligible_dinners_before_repeating_the_oldest() {
+        let recipes = vec![
+            timed(1, 10),
+            timed(1, 20),
+            timed(2, 20),
+            timed(1, 40),
+            timed(2, 20),
+            timed(2, 25),
+        ];
+        let mut grid = Grid::new(
+            &recipes,
+            &HashSet::new(),
+            &HashSet::new(),
+            &RollConstraints::default(),
+        );
+        grid.gaps.push(Requirement {
+            attribute: DIFFICULTY,
+            low: 1,
+            high: 1,
+            at_least: 1,
+            at_most: None,
+            importance: solver::Importance::High,
+        });
+        grid.gaps.push(Requirement {
+            attribute: TIME,
+            low: 25,
+            high: 25,
+            at_least: 0,
+            at_most: Some(0),
+            importance: solver::Importance::Required,
+        });
+        let kept = HashSet::from([recipes[4].id]);
+        let mut previous = Vec::new();
+        let mut current = 0;
+        for expected in [1, 2, 0, 1, 2] {
+            let (problem, candidates) = open_problem(
+                &grid,
+                &recipes,
+                &kept,
+                Some((recipes[current].id, &previous)),
+                Some(&limit_plan()),
+                &[0],
+                42,
+            );
+            previous.push(recipes[current].id);
+            current = candidates[solver::roll(&problem).unwrap().picks[0]];
+            assert_eq!(current, expected);
+        }
+    }
+
+    #[test]
     fn rerolling_a_later_day_applies_that_days_limits_to_the_single_slot() {
         let recipes: Vec<Recipe> = (0..6)
             .map(|n| timed(1 + n % 3, 15 + 3 * n))
@@ -1378,6 +1480,65 @@ mod tests {
         let limits = slot_limits_for(&plan, 1);
         assert_eq!(limits.len(), 2);
         assert!(limits.iter().all(|l| l.day == 1));
+    }
+
+    #[test]
+    fn unknown_values_only_fit_days_without_the_corresponding_limit() {
+        let recipes = vec![timed(0, 20), timed(1, 0), timed(0, 0)];
+        let grid = Grid::new(
+            &recipes,
+            &HashSet::new(),
+            &HashSet::new(),
+            &RollConstraints::default(),
+        );
+        assert_eq!(fitting_rows(&grid.rows, &[], None, 1), 3);
+        for (limits, expected) in [
+            (
+                DayLimits {
+                    max_time_mins: Some(30),
+                    ..DayLimits::default()
+                },
+                0,
+            ),
+            (
+                DayLimits {
+                    max_difficulty: Some(DifficultyBand::Hard),
+                    ..DayLimits::default()
+                },
+                1,
+            ),
+        ] {
+            let plan = DayLimitPlan {
+                default: limits,
+                overrides: vec![],
+            };
+            assert_eq!(fitting_rows(&grid.rows, &[], Some(&plan), 1), 1);
+            let solution = solver::roll(&Problem {
+                recipes: grid.rows.clone(),
+                slot_limits: slot_limits_for(&plan, 0),
+                num_to_pick: 1,
+                ..Problem::default()
+            })
+            .unwrap();
+            assert_eq!(solution.picks, [expected]);
+        }
+    }
+
+    #[test]
+    fn unknown_difficulty_cannot_bypass_a_required_exclusion() {
+        let recipes = vec![timed(0, 20), timed(1, 20)];
+        let constraints = RollConstraints {
+            difficulties: vec![DifficultyRule {
+                band: DifficultyBand::Hard,
+                times: 0,
+                bound: Bound::AtMost,
+                importance: Importance::Required,
+            }],
+            ..RollConstraints::default()
+        };
+        let grid = Grid::new(&recipes, &HashSet::new(), &HashSet::new(), &constraints);
+        assert_eq!(fitting_rows(&grid.rows, &grid.requirements(), None, 1), 1);
+        assert_eq!(solve(&grid, 1, 42).unwrap().picks, [1]);
     }
 
     #[test]
@@ -1610,6 +1771,7 @@ mod tests {
         recipe::repository::create(
             pool,
             domain::recipe::InsertRecipe {
+                source_url: None,
                 household_id: None,
                 title: title.to_string(),
                 difficulty: 2,
@@ -2037,6 +2199,28 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
+    async fn preview_and_saved_rerolls_skip_previous_picks(pool: PgPool) {
+        let pasta = recipe_titled(&pool, "Pasta").await;
+        let curry = recipe_titled(&pool, "Curry").await;
+        let soup = recipe_titled(&pool, "Soup").await;
+        let dinner = planned_meal_of(&pool, pasta).await;
+        let preview = reroll_preview(
+            &pool,
+            RerollPreviewRequest {
+                constraints: RollConstraints::default(),
+                recipe_ids: vec![pasta],
+                day: 0,
+                previous: vec![curry],
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(preview.meal.recipe_id, soup);
+        let saved = reroll(&pool, dinner, &[curry]).await.unwrap();
+        assert_eq!(saved.recipe_id, soup);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
     async fn a_dinner_in_the_cooking_log_cannot_be_rerolled_until_the_cook_is_undone(pool: PgPool) {
         let pasta = recipe_titled(&pool, "Pasta").await;
         let curry = recipe_titled(&pool, "Curry").await;
@@ -2050,11 +2234,11 @@ mod tests {
         .await
         .unwrap();
 
-        let refused = reroll(&pool, dinner).await.unwrap_err();
+        let refused = reroll(&pool, dinner, &[]).await.unwrap_err();
         assert!(matches!(refused, AppError::Conflict(_)));
 
         cook_log::repository::delete(&pool, cook.id).await.unwrap();
-        let rerolled = reroll(&pool, dinner).await.unwrap();
+        let rerolled = reroll(&pool, dinner, &[]).await.unwrap();
         assert_eq!(rerolled.recipe_id, curry);
     }
 }

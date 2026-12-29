@@ -71,11 +71,17 @@ fn empty_tab(tab: HistoryTab) -> Element {
     };
     rsx! {
         div { class: "mr-empty",
-            div { class: "mr-empty__icon", aria_hidden: "true", Icon { name: icon } }
+            div { class: "mr-empty__icon", aria_hidden: "true",
+                Icon { name: icon }
+            }
             Heading { level: 3, "{title}" }
             Text { muted: true, "{hint}" }
             if tab == HistoryTab::Active {
-                Link { to: Route::Roll {}, class: "mr-btn mr-btn--solid mr-btn--lg", "Roll a week" }
+                Link {
+                    to: Route::Roll {},
+                    class: "mr-btn mr-btn--solid mr-btn--lg",
+                    "Roll a week"
+                }
             }
         }
     }
@@ -197,7 +203,7 @@ pub fn History() -> Element {
     let columns: Vec<Column<MealPlanSummary>> = vec![
         Column::new("Plan", move |p: &MealPlanSummary| {
             rsx! {
-                span { class: "mr-cell-strong mr-nowrap",
+                span { class: "mr-cell-strong",
                     "{plan_title(p.name.as_deref(), p.created_at, offset())}"
                 }
             }
@@ -211,13 +217,16 @@ pub fn History() -> Element {
                 }
             }
         }),
-        Column::new("Seed", |p: &MealPlanSummary| match p.seed {
-            Some(seed) => rsx! { "{seed}" },
-            None => rsx! {
-                span { class: "mr-text--muted", "none" }
-            },
+        Column::new("Details", |p: &MealPlanSummary| {
+            let seed = p.seed.map_or_else(|| "None".to_string(), |n| n.to_string());
+            rsx! {
+                details {
+                    summary { "Details" }
+                    span { "Seed · {seed}" }
+                }
+            }
         })
-        .align(CellAlign::End),
+        .interactive(),
         Column::new("", move |p: &MealPlanSummary| {
             let plan = p.clone();
             rsx! {
@@ -321,7 +330,7 @@ pub fn History() -> Element {
                 },
                 Some(Ok(_)) if visible.is_empty() => empty_tab(current),
                 Some(Ok(_)) => rsx! {
-                    div { class: "mr-tablepanel",
+                    div { class: "mr-tablepanel mr-history-table",
                         DataTable::<MealPlanSummary> {
                             columns: columns.clone(),
                             rows: visible.clone(),

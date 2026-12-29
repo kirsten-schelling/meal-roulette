@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM shopping_source source USING shopping_list_item line\n           WHERE line.id = source.line_id AND NOT line.is_purchased AND NOT source.fulfilled\n             AND source.plan_id = $1 AND source.recipe_id = $2\n             AND NOT EXISTS (\n                 SELECT 1 FROM planned_meal WHERE meal_plan_id = $1 AND recipe_id = $2\n             )\n           RETURNING source.line_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "line_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "shopping_source",
+            "name": "line_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "dcfcbf636695a89a654a02c81c1c4ce82e7d3ae76748cb90a51da665d0246e6d"
+}

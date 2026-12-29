@@ -58,7 +58,6 @@ pub use input::Input;
 pub use modal::Modal;
 pub use popover::Popover;
 pub use rating::{Rating, RatingScale};
-pub use reason_tip::ReasonTip;
 pub use search_bar::{FilterField, SearchBar};
 pub use select::{Select, SelectOption};
 #[expect(unused_imports)]

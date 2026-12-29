@@ -60,14 +60,6 @@ pub async fn collect(pool: &PgPool) -> Result<Vec<Finding>, sqlx::Error> {
         }
     }
 
-    let missing: Vec<String> = ingredients
-        .iter()
-        .filter(|i| i.purchase_size.is_none())
-        .map(|i| i.name.clone())
-        .collect();
-    if !missing.is_empty() {
-        findings.push(Finding::MissingPurchaseSize { names: missing });
-    }
     Ok(findings)
 }
 

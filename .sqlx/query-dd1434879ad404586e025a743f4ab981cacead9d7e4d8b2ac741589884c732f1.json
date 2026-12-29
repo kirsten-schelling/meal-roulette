@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        DELETE FROM shopping_list_item\n        WHERE shopping_list_id = $1 AND ingredient_id IS NULL AND is_purchased AND NOT EXISTS (SELECT 1 FROM shopping_list WHERE id=$1 AND is_current)\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "shopping_list_item",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "dd1434879ad404586e025a743f4ab981cacead9d7e4d8b2ac741589884c732f1"
+}

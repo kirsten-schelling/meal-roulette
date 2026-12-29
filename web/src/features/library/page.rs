@@ -1,6 +1,6 @@
 use crate::components::ui::{
-    Alert, Button, ButtonVariant, CellAlign, Column, ConfirmDialog, DataTable, Heading, Icon,
-    IconButton, IconName, Size, Spinner, Text, Tone,
+    Alert, Button, ButtonVariant, CellAlign, Checkbox, Column, ConfirmDialog, DataTable, Heading,
+    Icon, IconButton, IconName, Input, Size, Spinner, Tabs, Text, Tone,
 };
 use crate::features::cuisine::hooks::use_cuisine::use_get_cuisines;
 use crate::features::ingredient::hooks::use_ingredient::{
@@ -8,7 +8,7 @@ use crate::features::ingredient::hooks::use_ingredient::{
 };
 use crate::features::library::components::{
     BlockedDeleteDialog, BulkIngredientDialog, IngredientDialog, LookupCard, ManageListsDialog,
-    ManageTab, OtherItemDialog,
+    ManageTab, OtherItemDialog, PromoteItemDialog,
 };
 use crate::features::protein::hooks::use_protein::use_get_proteins;
 use crate::features::shopping_list::components::ManageCategoriesDialog;
@@ -19,7 +19,7 @@ use crate::features::shopping_list::hooks::use_shopping_items::{
 use crate::features::tag::hooks::use_tag::use_get_tags;
 use crate::features::unit::hooks::use_unit::use_get_units;
 use crate::hooks::use_toast::use_toast;
-use crate::models::{error_message, measure_label};
+use crate::models::error_message;
 use dioxus::prelude::*;
 use domain::ingredient::Ingredient;
 use domain::shopping_category::ShoppingCategory;
@@ -83,8 +83,12 @@ pub fn Library(manage: String) -> Element {
     let mut managing_categories = use_signal(|| false);
     let mut item_form = use_signal(|| ItemForm::Closed);
     let mut deleting_item = use_signal(|| None as Option<ShoppingItem>);
-    // Ingredient table rows ticked for a bulk edit, by index into the current list.
-    let mut selected_rows = use_signal(Vec::<usize>::new);
+    let mut promoting = use_signal(|| None::<ShoppingItem>);
+    let mut query = use_signal(String::new);
+    let mut tab = use_signal(|| 0usize);
+    let mut by_category = use_signal(|| false);
+    let mut selecting = use_signal(|| false);
+    let mut selected = use_signal(Vec::<Uuid>::new);
     let mut bulk_editing = use_signal(|| false);
 
     // Which manage tab is open, if any — `None` means the dialog is closed.
@@ -191,6 +195,30 @@ pub fn Library(manage: String) -> Element {
         });
     };
 
+    let search = query().trim().to_lowercase();
+    let category = |id: Option<Uuid>| {
+        id.and_then(|id| category_names.get(&id))
+            .map_or("", String::as_str)
+    };
+    let matches = |name: &str, id| {
+        name.to_lowercase().contains(&search) || category(id).to_lowercase().contains(&search)
+    };
+    let sort_key = |name: &str, id| {
+        (
+            by_category().then(|| category(id).to_lowercase()),
+            name.to_lowercase(),
+        )
+    };
+    let mut filtered = ingredients();
+    if let Some(Ok(list)) = &mut filtered {
+        list.retain(|i| matches(&i.name, i.shopping_category_id));
+        list.sort_by_cached_key(|i| sort_key(&i.name, i.shopping_category_id));
+    }
+    let mut shopping = items();
+    if let Some(Ok(list)) = &mut shopping {
+        list.retain(|i| i.ingredient_id.is_none() && matches(&i.name, i.shopping_category_id));
+        list.sort_by_cached_key(|i| sort_key(&i.name, i.shopping_category_id));
+    }
     let item_names = category_names.clone();
     let item_columns: Vec<Column<ShoppingItem>> = vec![
         Column::new("Item", |i: &ShoppingItem| {
@@ -202,10 +230,18 @@ pub fn Library(manage: String) -> Element {
             category_cell(&item_names, i.shopping_category_id)
         }),
         Column::new("", move |i: &ShoppingItem| {
+            let to_promote = i.clone();
             let to_edit = i.clone();
             let to_delete = i.clone();
             rsx! {
                 div { class: "mr-rowactions",
+                    Button {
+                        variant: ButtonVariant::Outline,
+                        size: Size::Sm,
+                        disabled: !matches!(&*ingredients.read(), Some(Ok(_))),
+                        onclick: move |_| promoting.set(Some(to_promote.clone())),
+                        "Use as ingredient"
+                    }
                     IconButton {
                         label: format!("Edit {}", i.name),
                         onclick: move |_| item_form.set(ItemForm::Editing(to_edit.clone())),
@@ -224,6 +260,7 @@ pub fn Library(manage: String) -> Element {
         .interactive(),
     ];
 
+    let ingredient_names = category_names.clone();
     let columns: Vec<Column<Ingredient>> = vec![
         Column::new("Ingredient", |i: &Ingredient| {
             rsx! {
@@ -231,15 +268,8 @@ pub fn Library(manage: String) -> Element {
             }
         }),
         Column::new("Category", move |i: &Ingredient| {
-            category_cell(&category_names, i.shopping_category_id)
+            category_cell(&ingredient_names, i.shopping_category_id)
         }),
-        Column::new("Purchase size", |i: &Ingredient| match i.purchase_size {
-            Some(size) => rsx! { "{measure_label(size, &i.unit)}" },
-            None => rsx! {
-                span { class: "mr-text--muted", "Not set" }
-            },
-        })
-        .align(CellAlign::End),
         Column::new("", move |i: &Ingredient| {
             let to_edit = i.clone();
             let to_delete = i.clone();
@@ -264,22 +294,22 @@ pub fn Library(manage: String) -> Element {
     ];
 
     let open_form = form();
-    let selected_ids: Vec<Uuid> = match &*ingredients.read() {
-        Some(Ok(list)) => selected_rows()
-            .iter()
-            .filter_map(|&i| list.get(i).map(|ingredient| ingredient.id))
-            .collect(),
+    let visible: Vec<_> = match &filtered {
+        Some(Ok(list)) => list.iter().map(|i| i.id).collect(),
         _ => Vec::new(),
     };
+    let selected_rows: Vec<_> = visible
+        .iter()
+        .enumerate()
+        .filter_map(|(index, id)| selected.read().contains(id).then_some(index))
+        .collect();
+    let selected_ids: Vec<_> = selected_rows.iter().map(|&i| visible[i]).collect();
 
     rsx! {
         div { class: "mr-page",
             div { class: "mr-pagehead",
                 div { class: "mr-pagehead__titles",
                     Heading { level: 1, "Library" }
-                    Text { muted: true,
-                        "Everything your recipes and shopping are built from: ingredients, other items, shopping categories, cuisines, proteins, units and tags."
-                    }
                 }
                 div { class: "mr-pagehead__actions",
                     Button {
@@ -291,7 +321,7 @@ pub fn Library(manage: String) -> Element {
                         variant: ButtonVariant::Outline,
                         onclick: move |_| item_form.set(ItemForm::Adding),
                         Icon { name: IconName::Plus }
-                        "Add other item"
+                        "Add shopping item"
                     }
                     Button {
                         variant: ButtonVariant::Solid,
@@ -337,11 +367,12 @@ pub fn Library(manage: String) -> Element {
                             ingredients.restart();
                             units.restart();
                             form.set(IngredientForm::Closed);
-                            toast.show(
-                                Some("Saved".to_string()),
-                                "The ingredient is updated.".to_string(),
-                                Tone::Green,
-                            );
+                            toast
+                                .show(
+                                    Some("Saved".to_string()),
+                                    "The ingredient is updated.".to_string(),
+                                    Tone::Green,
+                                );
                         },
                     }
                 },
@@ -370,6 +401,25 @@ pub fn Library(manage: String) -> Element {
                 },
             }
 
+            if let Some(item) = promoting() {
+                if let Some(Ok(list)) = ingredients() {
+                    PromoteItemDialog {
+                        matches: list.into_iter()
+                            .filter(|i| i.name.trim().to_lowercase() == item.name.trim().to_lowercase())
+                            .collect::<Vec<_>>(),
+                        item: item.clone(),
+                        categories: category_names.clone(),
+                        on_close: move |_| promoting.set(None),
+                        on_saved: move |_| {
+                            promoting.set(None);
+                            items.restart();
+                            ingredients.restart();
+                            toast.show(None, "Available in recipes.".to_string(), Tone::Green);
+                        },
+                    }
+                }
+            }
+
             if let Some(item) = deleting_item() {
                 ConfirmDialog {
                     title: format!("Delete {}?", item.name),
@@ -392,12 +442,15 @@ pub fn Library(manage: String) -> Element {
                     on_close: move |_| bulk_editing.set(false),
                     on_saved: move |_| {
                         bulk_editing.set(false);
+                        selected.set(Vec::new());
+                        selecting.set(false);
                         ingredients.restart();
-                        toast.show(
-                            Some("Saved".to_string()),
-                            "The ingredients are updated.".to_string(),
-                            Tone::Green,
-                        );
+                        toast
+                            .show(
+                                Some("Saved".to_string()),
+                                "The ingredients are updated.".to_string(),
+                                Tone::Green,
+                            );
                     },
                 }
             }
@@ -460,49 +513,99 @@ pub fn Library(manage: String) -> Element {
 
             div { class: "mr-library",
                 div { class: "mr-library__main",
-                    match ingredients() {
-                        None => rsx! {
-                            div { class: "mr-tablepanel mr-tablestate", Spinner {} }
-                        },
-                        Some(Err(e)) => rsx! {
-                            Alert { tone: Tone::Red, title: "Couldn't load ingredients", "{error_message(&e)}" }
-                        },
-                        Some(Ok(list)) => rsx! {
-                            div { class: "mr-tablepanel",
-                                DataTable::<Ingredient> {
-                                    columns: columns.clone(),
-                                    rows: list,
-                                    selectable: true,
-                                    on_select: move |v: Vec<usize>| selected_rows.set(v),
-                                    empty: "No ingredients yet. Add one, or let recipes create them as you go."
-                                        .to_string(),
+                    div { class: "mr-library__filters",
+                        Input {
+                            label: "Search by name or category".to_string(),
+                            kind: "search".to_string(),
+                            value: query(),
+                            oninput: move |e: FormEvent| {
+                                selected.set(Vec::new());
+                                query.set(e.value());
+                            },
+                        }
+                        Tabs {
+                            labels: vec!["All".into(), "Ingredients".into(), "Shopping".into()],
+                            selected: tab(),
+                            panel_id: "mr-library-results".to_string(),
+                            on_select: move |index| {
+                                selected.set(Vec::new());
+                                selecting.set(false);
+                                tab.set(index);
+                            },
+                        }
+                        div { class: "mr-pagehead__actions",
+                            Checkbox {
+                                label: "Sort by category".to_string(),
+                                checked: by_category(),
+                                onchange: move |value| {
+                                    selected.set(Vec::new());
+                                    by_category.set(value);
+                                },
+                            }
+                            if tab() != 2 {
+                                Button {
+                                    variant: ButtonVariant::Outline,
+                                    onclick: move |_| {
+                                        selected.set(Vec::new());
+                                        selecting.set(!selecting());
+                                    },
+                                    if selecting() {
+                                        "Cancel selection"
+                                    } else {
+                                        "Select ingredients"
+                                    }
                                 }
                             }
-                        },
-                    }
-                    div { class: "mr-library__section",
-                        Heading { level: 2, "Other items" }
-                        Text { muted: true,
-                            "Things you buy that aren't recipe ingredients. They show up when you add items to the shopping list."
                         }
                     }
-                    match items() {
-                        None => rsx! {
-                            div { class: "mr-tablepanel mr-tablestate", Spinner {} }
-                        },
-                        Some(Err(e)) => rsx! {
-                            Alert { tone: Tone::Red, title: "Couldn't load other items", "{error_message(&e)}" }
-                        },
-                        Some(Ok(list)) => rsx! {
-                            div { class: "mr-tablepanel",
-                                DataTable::<ShoppingItem> {
-                                    columns: item_columns.clone(),
-                                    rows: list,
-                                    empty: "No other items yet. Add one here, or from the shopping list."
-                                        .to_string(),
-                                }
+                    div { id: "mr-library-results", role: "tabpanel",
+                        if tab() != 2 {
+                            Heading { level: 2, "Ingredients" }
+                            match filtered {
+                                None => rsx! {
+                                    div { class: "mr-tablepanel mr-tablestate", Spinner {} }
+                                },
+                                Some(Err(e)) => rsx! {
+                                    Alert { tone: Tone::Red, title: "Couldn't load ingredients", "{error_message(&e)}" }
+                                },
+                                Some(Ok(list)) => rsx! {
+                                    div { class: "mr-tablepanel",
+                                        DataTable::<Ingredient> {
+                                            columns: columns.clone(),
+                                            rows: list,
+                                            selectable: selecting(),
+                                            selected: selected_rows.clone(),
+                                            on_select: move |v: Vec<usize>| selected.set(v.iter().map(|&i| visible[i]).collect()),
+                                            empty: "No ingredients to show. Try another search or add one."
+                                                                                            .to_string(),
+                                        }
+                                    }
+                                },
                             }
-                        },
+                        }
+                        if tab() != 1 {
+                            div { class: "mr-library__section",
+                                Heading { level: 2, "Shopping items" }
+                            }
+                            match shopping {
+                                None => rsx! {
+                                    div { class: "mr-tablepanel mr-tablestate", Spinner {} }
+                                },
+                                Some(Err(e)) => rsx! {
+                                    Alert { tone: Tone::Red, title: "Couldn't load other items", "{error_message(&e)}" }
+                                },
+                                Some(Ok(list)) => rsx! {
+                                    div { class: "mr-tablepanel",
+                                        DataTable::<ShoppingItem> {
+                                            columns: item_columns.clone(),
+                                            rows: list,
+                                            empty: "No shopping items to show. Try another search or add one."
+                                                                                            .to_string(),
+                                        }
+                                    }
+                                },
+                            }
+                        }
                     }
                 }
 

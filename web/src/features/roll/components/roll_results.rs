@@ -19,11 +19,14 @@ pub struct RolledWeek {
     pub edited: bool,
 }
 
-fn meta_line(meal: &PreviewMeal) -> String {
-    let mut parts = vec![
-        difficulty_label(i32::from(meal.difficulty)).to_string(),
-        format!("{} min", meal.time_mins),
-    ];
+pub(super) fn meta_line(meal: &PreviewMeal) -> String {
+    let mut parts = Vec::new();
+    if meal.difficulty > 0 {
+        parts.push(difficulty_label(i32::from(meal.difficulty)).to_string());
+    }
+    if meal.time_mins > 0 {
+        parts.push(format!("{} min", meal.time_mins));
+    }
     parts.extend(meal.cuisine.clone());
     parts.extend(meal.protein.clone());
     parts.join(" · ")
@@ -35,6 +38,8 @@ fn meta_line(meal: &PreviewMeal) -> String {
 #[component]
 pub fn RollResults(
     week: RolledWeek,
+    changed: bool,
+    can_roll: bool,
     /// The day being re-rolled, if any.
     rerolling: Option<usize>,
     rolling: bool,
@@ -53,11 +58,16 @@ pub fn RollResults(
     rsx! {
         section { class: "mr-result", aria_label: "Rolled week",
             Heading { level: 2, "Your week" }
+            if changed {
+                Alert { tone: Tone::Amber, title: "Rules changed",
+                    "Roll again to use the new rules or restore the previous ones to keep these dinners."
+                }
+            }
             p { class: "mr-sr-only", role: "status", "Rolled {count} dinners." }
             ol { class: "mr-result__list",
                 for (day , meal) in week.meals.iter().enumerate() {
                     li {
-                        key: "{meal.recipe_id}",
+                        key: "{day}",
                         class: if week.pinned.contains(&day) { "mr-result__row mr-result__row--pinned" } else { "mr-result__row" },
                         style: "animation-delay: {day * 70}ms;",
                         span { class: "mr-result__day", "Day {day + 1}" }
@@ -72,25 +82,21 @@ pub fn RollResults(
                                 disabled: busy,
                                 onclick: move |_| on_pin.call(day),
                             }
-                            if rerolling == Some(day) {
-                                Spinner {}
-                            } else {
-                                button {
-                                    r#type: "button",
-                                    class: "mr-iconbtn",
-                                    aria_label: "Roll day {day + 1} again",
-                                    title: "Roll this day again",
-                                    disabled: busy,
-                                    onclick: move |_| on_reroll.call(day),
-                                    Icon { name: IconName::Replace }
-                                }
+                            button {
+                                r#type: "button",
+                                class: "mr-iconbtn",
+                                aria_label: "Roll day {day + 1} again",
+                                title: "Roll this day again",
+                                disabled: busy || changed,
+                                onclick: move |_| on_reroll.call(day),
+                                if rerolling == Some(day) { Spinner {} } else { Icon { name: IconName::Replace } }
                             }
                             button {
                                 r#type: "button",
                                 class: "mr-iconbtn",
                                 aria_label: "Pick a recipe for day {day + 1}",
                                 title: "Pick a recipe for this day",
-                                disabled: busy,
+                                disabled: busy || changed,
                                 onclick: move |_| on_pick.call(day),
                                 Icon { name: IconName::Checklist }
                             }
@@ -98,7 +104,7 @@ pub fn RollResults(
                     }
                 }
             }
-            if !week.unmet.is_empty() {
+            if !changed && !week.unmet.is_empty() {
                 Alert { tone: Tone::Amber, title: "Rolled, with some preferences loosened".to_string(),
                     ul { class: "mr-alert__list",
                         for note in week.unmet.iter() {
@@ -124,13 +130,13 @@ pub fn RollResults(
                 Button {
                     variant: ButtonVariant::Solid,
                     loading: keeping,
-                    disabled: rolling || rerolling.is_some(),
+                    disabled: changed || rolling || rerolling.is_some(),
                     onclick: move |_| on_keep.call(()),
                     "Keep week"
                 }
                 Button {
                     variant: ButtonVariant::Outline,
-                    disabled: busy || all_pinned,
+                    disabled: busy || all_pinned || !can_roll,
                     onclick: move |_| on_again.call(()),
                     if week.pinned.is_empty() {
                         "Roll again"

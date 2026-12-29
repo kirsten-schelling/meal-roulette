@@ -7,7 +7,7 @@ use uuid::Uuid;
 /// text (e.g. an ingredient's unit). A `pending` option is one the form will
 /// create on save (typed as new elsewhere in it): it is tagged "New", and
 /// picking it records a create rather than an existing id.
-#[derive(Clone, PartialEq, Default, Debug)]
+#[derive(Clone, PartialEq, Default, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ComboOption {
     pub id: Uuid,
     pub label: String,
@@ -42,7 +42,7 @@ impl ComboOption {
 /// A search-or-create field's state: the text shown, plus the resolved choice —
 /// a picked catalog option, or a `new_name` to create. The methods keep those
 /// in sync so a stale pick can't hide behind newly-typed text.
-#[derive(Clone, PartialEq, Default)]
+#[derive(Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Picker {
     pub query: String,
     pub picked: Option<ComboOption>,
@@ -117,6 +117,7 @@ pub fn Combobox(
     options: Vec<ComboOption>,
     mut picker: Signal<Picker>,
     on_create: Option<EventHandler<String>>,
+    on_accept: Option<EventHandler<Picker>>,
     #[props(default = true)] can_create: bool,
     #[props(default)] required: bool,
     manage_label: Option<String>,
@@ -174,6 +175,9 @@ pub fn Combobox(
             }
         }
         open.set(false);
+        if let Some(cb) = on_accept {
+            cb.call(picker());
+        }
     });
 
     rsx! {
@@ -195,6 +199,11 @@ pub fn Combobox(
                     value: "{text}",
                     placeholder: "{placeholder}",
                     onclick: move |_| open.set(true),
+                    onfocus: move |_| {
+                        if on_accept.is_some() {
+                            open.set(true);
+                        }
+                    },
                     oninput: move |e| {
                         picker.write().type_text(e.value());
                         hl.set(None);
@@ -227,6 +236,18 @@ pub fn Combobox(
                                 if kd_trimmed.is_empty() {
                                     return;
                                 }
+                                if let Some(cb) = on_accept {
+                                    e.prevent_default();
+                                    let mut choice = picker();
+                                    if let Some(opt) = kd_exact.clone() {
+                                        choice.pick(opt);
+                                    } else {
+                                        choice.create(kd_trimmed.clone());
+                                    }
+                                    open.set(false);
+                                    cb.call(choice);
+                                    return;
+                                }
                                 match &kd_exact {
                                     Some(o) => picker.write().pick(o.clone()),
                                     None => {
@@ -242,7 +263,6 @@ pub fn Combobox(
                                 open.set(false);
                             }
                             Key::Escape => {
-                                // only this menu closes, not a dialog around it
                                 if open() {
                                     e.stop_propagation();
                                     open.set(false);
@@ -261,12 +281,14 @@ pub fn Combobox(
                         class: "mr-sel__backdrop",
                         onclick: move |_| open.set(false),
                     }
-                    div { class: "mr-sel__popup",
+                    div {
+                        class: "mr-sel__popup",
+                        onmousedown: move |e| e.prevent_default(),
                         div {
                             id: "{list_id}",
                             class: "mr-sel__list mr-scroll",
                             role: "listbox",
-                            for (i , o) in filtered.iter().enumerate() {
+                            for (i, o) in filtered.iter().enumerate() {
                                 div {
                                     key: "{o.id}-{i}",
                                     id: "{option_id(&id, i)}",
@@ -281,7 +303,9 @@ pub fn Combobox(
                                     onclick: move |_| pick.call(i),
                                     span { "{o.label}" }
                                     if o.pending {
-                                        span { class: "mr-combo__flag mr-combo__flag--inline", "New" }
+                                        span { class: "mr-combo__flag mr-combo__flag--inline",
+                                            "New"
+                                        }
                                     } else if !o.hint.is_empty() {
                                         span { class: "mr-combo__unit", "{o.hint}" }
                                     }

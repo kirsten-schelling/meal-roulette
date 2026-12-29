@@ -1,13 +1,13 @@
 use crate::features::{
-    cuisine, ingredient, ingredient_alias, protein, recipe_ingredient, recipe_tag, tag,
+    cuisine, household, ingredient, ingredient_alias, protein, recipe_ingredient, recipe_tag, tag,
 };
 use domain::{
     cuisine::{CuisineEntry, NewCuisine},
     field_change::FieldChange,
     protein::{NewProtein, ProteinEntry},
     recipe::{
-        BulkRecipeUpdate, InsertRecipe, NewRecipe, Recipe, RecipeDetail, RecipeOverview,
-        RecipeWithIngredients, UpdateRecipe,
+        BulkRecipeUpdate, InsertRecipe, NewRecipe, Recipe, RecipeDetail, RecipeDraft,
+        RecipeOverview, RecipeWithIngredients, UpdateRecipe,
     },
     recipe_ingredient::{NewRecipeIngredient, RecipeIngredient},
     tag::{TagEntry, TagRef},
@@ -31,6 +31,9 @@ struct OverviewRow {
     updated_at: time::OffsetDateTime,
     cuisine: Option<String>,
     protein: Option<String>,
+    source_url: Option<String>,
+    ingredient_names: Vec<String>,
+    last_cooked: Option<time::Date>,
     tag_ids: Vec<Uuid>,
     tag_names: Vec<String>,
 }
@@ -53,6 +56,9 @@ impl From<OverviewRow> for RecipeOverview {
                 created_at: row.created_at,
                 updated_at: row.updated_at,
             },
+            source_url: row.source_url,
+            ingredient_names: row.ingredient_names,
+            last_cooked: row.last_cooked,
             cuisine: row.cuisine,
             protein: row.protein,
             tags: row
@@ -70,11 +76,20 @@ async fn overviews(pool: &PgPool, only: Option<Uuid>) -> Result<Vec<RecipeOvervi
     let rows = sqlx::query_as!(
         OverviewRow,
         r#"
-        SELECT recipe.id, recipe.household_id, recipe.title, recipe.difficulty,
+        SELECT recipe.source_url, recipe.id, recipe.household_id, recipe.title, recipe.difficulty,
                recipe.time_mins, recipe.servings, recipe.healthiness,
                recipe.min_gap_weeks, recipe.max_gap_weeks,
                recipe.main_protein_id, recipe.cuisine_id, recipe.created_at, recipe.updated_at,
                cuisine.name AS "cuisine?", protein.name AS "protein?",
+               ARRAY(
+                   SELECT DISTINCT names.name
+                   FROM recipe_ingredient ri
+                   JOIN ingredient i ON i.id = ri.ingredient_id
+                   LEFT JOIN ingredient_alias a ON a.ingredient_id = i.id
+                   CROSS JOIN LATERAL (VALUES (i.name), (a.phrase)) names(name)
+                   WHERE ri.recipe_id = recipe.id AND names.name IS NOT NULL
+               ) AS "ingredient_names!",
+               (SELECT MAX(cooked_on) FROM cook_log WHERE recipe_id = recipe.id) AS "last_cooked?",
                COALESCE(array_agg(tag.id ORDER BY tag.name, tag.id)
                         FILTER (WHERE tag.id IS NOT NULL), '{}') AS "tag_ids!",
                COALESCE(array_agg(tag.name ORDER BY tag.name, tag.id)
@@ -200,8 +215,8 @@ where
         r#"
         INSERT INTO recipe
             (household_id, title, difficulty, time_mins, servings,
-             healthiness, min_gap_weeks, max_gap_weeks, main_protein_id, cuisine_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             healthiness, min_gap_weeks, max_gap_weeks, main_protein_id, cuisine_id, source_url)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         RETURNING id, household_id, title, difficulty, time_mins, servings,
                   healthiness, min_gap_weeks, max_gap_weeks, main_protein_id, cuisine_id,
                   created_at, updated_at
@@ -216,10 +231,82 @@ where
         insert.max_gap_weeks,
         insert.main_protein_id,
         insert.cuisine_id,
+        insert.source_url,
     )
     .fetch_one(executor)
     .await?;
     Ok(recipe)
+}
+
+/// Saves, changes or (with `None`) removes the link to the original recipe page.
+pub async fn set_source_url(
+    pool: &PgPool,
+    id: Uuid,
+    source_url: Option<String>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query_scalar!(
+        "UPDATE recipe SET source_url = $2 WHERE id = $1 RETURNING id",
+        id,
+        source_url
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn drafts(pool: &PgPool) -> Result<Vec<RecipeDraft>, sqlx::Error> {
+    let home = household::repository::default_household(pool).await?;
+    sqlx::query_as!(
+        RecipeDraft,
+        "SELECT id, revision, content FROM recipe_draft WHERE household_id = $1 ORDER BY updated_at DESC",
+        home.id
+    ).fetch_all(pool).await
+}
+
+pub async fn save_draft(
+    pool: &PgPool,
+    previous: Option<(Uuid, i32)>,
+    content: serde_json::Value,
+) -> Result<(), sqlx::Error> {
+    let home = household::repository::default_household(pool).await?;
+    if let Some((id, revision)) = previous {
+        sqlx::query_scalar!(
+            "UPDATE recipe_draft SET content = $1, revision = revision + 1
+             WHERE id = $2 AND household_id = $3 AND revision = $4 RETURNING id",
+            content,
+            id,
+            home.id,
+            revision
+        )
+        .fetch_one(pool)
+        .await?;
+    } else {
+        sqlx::query_scalar!(
+            "INSERT INTO recipe_draft (household_id, content) VALUES ($1, $2) RETURNING id",
+            home.id,
+            content
+        )
+        .fetch_one(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn remove_draft<'e, E: sqlx::PgExecutor<'e>>(
+    conn: E,
+    id: Uuid,
+    revision: i32,
+) -> Result<(), sqlx::Error> {
+    sqlx::query_scalar!(
+        "DELETE FROM recipe_draft WHERE id = $1 AND revision = $2
+         AND household_id = (SELECT id FROM household ORDER BY created_at LIMIT 1)
+         RETURNING id",
+        id,
+        revision
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok(())
 }
 
 pub async fn create_with_ingredients(
@@ -227,6 +314,9 @@ pub async fn create_with_ingredients(
     mut new_recipe: NewRecipe,
 ) -> Result<RecipeWithIngredients, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    if let Some((id, revision)) = new_recipe.from_draft {
+        remove_draft(&mut *tx, id, revision).await?;
+    }
     let recipe_ingredients = std::mem::take(&mut new_recipe.ingredients);
     let tags = std::mem::take(&mut new_recipe.tags);
     let (cuisine_id, main_protein_id) =
@@ -235,6 +325,7 @@ pub async fn create_with_ingredients(
     let recipe = create(
         &mut *tx,
         InsertRecipe {
+            source_url: new_recipe.source_url,
             household_id: None,
             title: new_recipe.title.trim().to_string(),
             difficulty: new_recipe.difficulty,
@@ -399,9 +490,9 @@ pub async fn copy(pool: &PgPool, id: Uuid, title: &str) -> Result<Recipe, sqlx::
         r#"
         INSERT INTO recipe
             (household_id, title, difficulty, time_mins, servings,
-             healthiness, min_gap_weeks, max_gap_weeks, main_protein_id, cuisine_id)
+             healthiness, min_gap_weeks, max_gap_weeks, main_protein_id, cuisine_id, source_url)
         SELECT household_id, $2, difficulty, time_mins, servings,
-               healthiness, min_gap_weeks, max_gap_weeks, main_protein_id, cuisine_id
+               healthiness, min_gap_weeks, max_gap_weeks, main_protein_id, cuisine_id, source_url
         FROM recipe
         WHERE id = $1
         RETURNING id, household_id, title, difficulty, time_mins, servings,
@@ -461,6 +552,8 @@ mod tests {
 
     fn new_recipe(min_gap_weeks: Option<i16>, max_gap_weeks: Option<i16>) -> NewRecipe {
         NewRecipe {
+            source_url: None,
+            from_draft: None,
             household_id: None,
             title: "Pasta".to_string(),
             difficulty: 2,
@@ -474,6 +567,56 @@ mod tests {
             ingredients: Vec::new(),
             tags: Vec::new(),
         }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn drafts_are_separate_until_the_recipe_is_saved(pool: PgPool) {
+        save_draft(&pool, None, serde_json::json!({"title": "Pasta"}))
+            .await
+            .unwrap();
+        assert!(list(&pool).await.unwrap().is_empty());
+        let draft = drafts(&pool).await.unwrap().pop().unwrap();
+        let key = Some((draft.id, draft.revision));
+        save_draft(&pool, key, serde_json::json!({"title": "Pasta with peas"}))
+            .await
+            .unwrap();
+        assert!(save_draft(&pool, key, serde_json::json!({})).await.is_err());
+        let draft = drafts(&pool).await.unwrap().pop().unwrap();
+        let mut recipe = new_recipe(None, None);
+        recipe.from_draft = Some((draft.id, draft.revision));
+        recipe.servings = 0;
+        assert!(create_with_ingredients(&pool, recipe.clone())
+            .await
+            .is_err());
+        assert_eq!(drafts(&pool).await.unwrap(), [draft]);
+        recipe.servings = 2;
+        recipe.time_mins = 0;
+        recipe.difficulty = 0;
+        recipe.source_url = Some("https://example.com/peas".into());
+        let saved = create_with_ingredients(&pool, recipe).await.unwrap();
+        let copied = copy(&pool, saved.recipe.id, "More pasta").await.unwrap();
+        assert_eq!((copied.time_mins, copied.difficulty), (0, 0));
+        for id in [saved.recipe.id, copied.id] {
+            assert_eq!(
+                get_detail(&pool, id)
+                    .await
+                    .unwrap()
+                    .overview
+                    .source_url
+                    .as_deref(),
+                Some("https://example.com/peas")
+            );
+        }
+        assert!(drafts(&pool).await.unwrap().is_empty());
+
+        let refused = set_source_url(&pool, copied.id, Some("not a link".into())).await;
+        assert_eq!(
+            AppError::from(refused.unwrap_err()).to_string(),
+            "Enter a full web link, starting with https://."
+        );
+        set_source_url(&pool, copied.id, None).await.unwrap();
+        let detail = get_detail(&pool, copied.id).await.unwrap();
+        assert!(detail.overview.source_url.is_none());
     }
 
     fn update_to(
@@ -713,10 +856,10 @@ mod tests {
             ..no_changes()
         };
 
-        let refused = update_many(&pool, &[pasta.id], bulk(0)).await.unwrap_err();
+        let refused = update_many(&pool, &[pasta.id], bulk(-1)).await.unwrap_err();
         assert_eq!(
             AppError::from(refused).to_string(),
-            "Time must be at least 1 minute."
+            "Time cannot be negative."
         );
         assert_eq!(tag_names(&pool, pasta.id).await, ["Quick"]);
         assert_eq!(get(&pool, pasta.id).await.unwrap().time_mins, 20);

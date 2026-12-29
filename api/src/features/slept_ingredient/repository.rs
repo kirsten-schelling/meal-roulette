@@ -70,6 +70,7 @@ pub async fn sleep_for_weeks(
     let slept = sqlx::query_as!(
         SleptIngredient,
         r#"
+        WITH reset AS (UPDATE shopping_list_item SET wake_once=false WHERE ingredient_id=ANY($2) AND shopping_list_id IN (SELECT id FROM shopping_list WHERE household_id=$1 AND is_current))
         INSERT INTO slept_ingredient (household_id, ingredient_id, sleep_until)
         SELECT DISTINCT $1::uuid, picked.ingredient_id, CURRENT_DATE + 7 * $3::int
         FROM UNNEST($2::uuid[]) AS picked(ingredient_id)

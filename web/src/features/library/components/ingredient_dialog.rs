@@ -145,22 +145,25 @@ pub fn IngredientDialog(
                     oninput: move |e: FormEvent| name.set(e.value()),
                     placeholder: "e.g. Coconut milk".to_string(),
                 }
-                div { class: "mr-form-grid",
-                    Combobox {
-                        label: "Unit (optional)".to_string(),
-                        placeholder: "Search, or type + Enter…".to_string(),
-                        options: unit_options.clone(),
-                        picker: unit,
-                        manage_label: "Manage units…".to_string(),
-                        on_manage: move |_| managing.set(true),
-                    }
-                    Input {
-                        label: "Purchase size (optional)".to_string(),
-                        kind: "number".to_string(),
-                        value: purchase_size(),
-                        oninput: move |e: FormEvent| purchase_size.set(e.value()),
-                        placeholder: "e.g. 400".to_string(),
-                        error: size_check.clone().err(),
+                Combobox {
+                    label: "Unit (optional)".to_string(),
+                    placeholder: "Search, or type + Enter…".to_string(),
+                    options: unit_options.clone(),
+                    picker: unit,
+                    manage_label: "Manage units…".to_string(),
+                    on_manage: move |_| managing.set(true),
+                }
+                if editing_id.is_some() {
+                    details {
+                        summary { "Advanced details" }
+                        Input {
+                            label: "Purchase size (optional)".to_string(),
+                            inputmode: "decimal".to_string(),
+                            value: purchase_size(),
+                            oninput: move |e: FormEvent| purchase_size.set(e.value()),
+                            placeholder: "e.g. 400".to_string(),
+                            error: size_check.clone().err(),
+                        }
                     }
                 }
                 CategorySelect { value: category(), onchange: move |id| category.set(id) }

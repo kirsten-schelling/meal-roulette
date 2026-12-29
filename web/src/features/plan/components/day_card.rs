@@ -72,7 +72,9 @@ pub fn DayCard(
             }
             h3 { class: "mr-daycard__title", "{meal.title}" }
             div { class: "mr-daycard__meta",
-                span { class: "mr-daycard__time", "{meal.time_mins} min" }
+                if meal.time_mins > 0 {
+                    span { class: "mr-daycard__time", "{meal.time_mins} min" }
+                }
                 DifficultyBadge { difficulty: meal.difficulty }
                 if let Some(cuisine) = meal.cuisine.as_deref() {
                     span { class: "mr-daycard__chip", "{cuisine}" }

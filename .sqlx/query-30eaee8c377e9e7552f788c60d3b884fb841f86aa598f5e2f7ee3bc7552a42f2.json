@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE shopping_source SET fulfilled = true WHERE line_id = ANY($1) RETURNING line_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "line_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "shopping_source",
+            "name": "line_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "30eaee8c377e9e7552f788c60d3b884fb841f86aa598f5e2f7ee3bc7552a42f2"
+}

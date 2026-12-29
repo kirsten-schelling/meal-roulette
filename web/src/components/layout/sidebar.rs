@@ -1,11 +1,3 @@
-//! The one persistent sidebar: brand on top, section navigation in the middle,
-//! palette and theme controls at the foot. `Sidebar` is deliberately dumb: it renders
-//! whatever lists of `NavEntry` it's handed, the second under a quieter
-//! "Manage" heading. The links themselves come from `AppLayout`.
-//!
-//! `Link` handles the routing and adds `mr-nav__link--active` to whichever entry
-//! matches the current URL, so the active-page highlight is free.
-
 use crate::components::layout::{PalettePicker, ThemeToggle, VersionLine};
 use crate::components::ui::{BrandMark, Icon, IconName};
 use crate::router::Route;
@@ -17,6 +9,19 @@ pub struct NavEntry {
     pub icon: IconName,
     pub label: &'static str,
     pub to: Route,
+}
+
+impl NavEntry {
+    pub fn active(&self, route: &Route) -> bool {
+        &self.to == route
+            || matches!(
+                (&self.to, route),
+                (Route::Recipes {}, Route::RecipePage { .. })
+                    | (Route::PlannedMeals {}, Route::PlanDetail { .. })
+                    | (Route::ShoppingList {}, Route::PlanShoppingList { .. })
+                    | (Route::Library { .. }, Route::Library { .. })
+            )
+    }
 }
 
 #[component]
@@ -47,6 +52,7 @@ pub fn NavLinks(
     #[props(default)] quiet: bool,
     #[props(optional)] on_navigate: Option<EventHandler<()>>,
 ) -> Element {
+    let route = use_route::<Route>();
     let class = if quiet {
         "mr-nav__link mr-nav__link--quiet"
     } else {
@@ -56,15 +62,16 @@ pub fn NavLinks(
         for entry in entries {
             Link {
                 key: "{entry.label}",
-                class,
-                active_class: "mr-nav__link--active".to_string(),
+                class: if entry.active(&route) { format!("{class} mr-nav__link--active") } else { class.to_string() },
                 to: entry.to.clone(),
                 onclick: move |_| {
                     if let Some(h) = on_navigate {
                         h.call(());
                     }
                 },
-                span { class: "mr-nav__icon", Icon { name: entry.icon } }
+                span { class: "mr-nav__icon",
+                    Icon { name: entry.icon }
+                }
                 span { class: "mr-nav__label", "{entry.label}" }
             }
         }

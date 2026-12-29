@@ -14,6 +14,7 @@ use uuid::Uuid;
 #[component]
 pub fn CookMode(
     title: String,
+    source_url: Option<String>,
     ingredients: Vec<RecipeIngredient>,
     on_exit: EventHandler<()>,
 ) -> Element {
@@ -44,6 +45,15 @@ pub fn CookMode(
                 div { class: "mr-cook__titles",
                     h2 { class: "mr-cook__title", "{title}" }
                     Text { muted: true, "{done} of {total} ingredients ready" }
+                    if let Some(link) = source_url {
+                        a {
+                            class: "mr-backlink",
+                            href: link,
+                            target: "_blank",
+                            rel: "noopener noreferrer",
+                            "Original recipe ↗"
+                        }
+                    }
                 }
                 Button {
                     variant: ButtonVariant::Outline,

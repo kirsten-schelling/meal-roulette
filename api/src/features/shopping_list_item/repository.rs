@@ -43,13 +43,15 @@ pub async fn lines(
     sqlx::query_as!(
         ShoppingListLine,
         r#"
-        SELECT shopping_list_item.id, shopping_list_item.ingredient_id,
+        SELECT shopping_list_item.id, shopping_list_item.ingredient_id, shopping_list_item.shopping_item_id,
                COALESCE(ingredient.name, shopping_item.name) AS "ingredient!",
-               shopping_list_item.qty, COALESCE(unit.name, '') AS "unit!", ingredient.purchase_size,
+               CASE WHEN src.titles IS NULL THEN shopping_list_item.qty
+                    WHEN src.complete THEN src.qty END AS "qty?", COALESCE(unit.name, '') AS "unit!", ingredient.purchase_size,
                CEIL(shopping_list_item.qty / ingredient.purchase_size)::int AS "packs?",
                shopping_list_item.is_purchased, shopping_list_item.is_covered, shopping_list_item.note,
                shopping_list_item.added_by_hand,
-               ARRAY(
+               CASE WHEN shopping_list.is_current THEN coalesce(src.titles,ARRAY[]::text[])
+                    WHEN shopping_list_item.added_by_hand THEN ARRAY[]::text[] ELSE ARRAY(
                    SELECT recipe.title
                    FROM planned_meal
                    JOIN recipe ON recipe.id = planned_meal.recipe_id
@@ -57,7 +59,7 @@ pub async fn lines(
                    WHERE planned_meal.meal_plan_id = shopping_list.meal_plan_id
                      AND recipe_ingredient.ingredient_id = shopping_list_item.ingredient_id
                    ORDER BY planned_meal.scheduled_date NULLS LAST, planned_meal.day_index
-               ) AS "used_in!",
+               ) END AS "used_in!",
                COALESCE(ingredient.shopping_category_id, shopping_item.shopping_category_id) AS category_id,
                slept_ingredient.sleep_until AS "sleep_until?"
         FROM shopping_list_item
@@ -65,10 +67,15 @@ pub async fn lines(
         LEFT JOIN ingredient ON ingredient.id = shopping_list_item.ingredient_id
         LEFT JOIN shopping_item ON shopping_item.id = shopping_list_item.shopping_item_id
         LEFT JOIN unit ON unit.id = shopping_list_item.unit_id
+        LEFT JOIN LATERAL (
+           SELECT array_agg(title ORDER BY title) titles,sum(qty) qty,
+           bool_and(qty IS NOT NULL AND unit_id IS NOT DISTINCT FROM shopping_list_item.unit_id) complete
+           FROM shopping_source WHERE line_id=shopping_list_item.id AND NOT fulfilled
+        ) src ON true
         LEFT JOIN slept_ingredient
                ON slept_ingredient.household_id = shopping_list.household_id
               AND slept_ingredient.ingredient_id = shopping_list_item.ingredient_id
-              AND slept_ingredient.sleep_until >= CURRENT_DATE
+              AND slept_ingredient.sleep_until >= CURRENT_DATE AND NOT shopping_list_item.wake_once
         WHERE shopping_list_item.shopping_list_id = $1
           AND NOT shopping_list_item.is_cleared
         ORDER BY slept_ingredient.id IS NOT NULL,
@@ -126,7 +133,28 @@ pub async fn add(
 ) -> Result<ShoppingListItem, sqlx::Error> {
     match line {
         NewListLine::Ingredient(id) => add_ingredient(pool, shopping_list_id, id).await,
-        NewListLine::Item(name) => add_custom(pool, shopping_list_id, &name).await,
+        NewListLine::Item(name) => {
+            let mut tx = pool.begin().await?;
+            sqlx::query_scalar!(
+                "SELECT id FROM shopping_list WHERE id=$1 FOR UPDATE",
+                shopping_list_id
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+            let row=sqlx::query_as!(ShoppingListItem,r#"WITH item AS (
+                INSERT INTO shopping_item(name) VALUES(btrim($2)) ON CONFLICT ((lower(name))) DO UPDATE SET name=shopping_item.name RETURNING id
+            ), reused AS (
+                UPDATE shopping_list_item SET is_purchased=false,request_id=uuidv7(),wake_once=true,is_cleared=false
+                WHERE id=(SELECT id FROM shopping_list_item WHERE shopping_list_id=$1 AND shopping_item_id=(SELECT id FROM item) ORDER BY is_cleared,is_purchased LIMIT 1) RETURNING *
+            ), added AS (
+                INSERT INTO shopping_list_item(shopping_list_id,shopping_item_id,added_by_hand)
+                SELECT $1,id,true FROM item WHERE NOT EXISTS(SELECT 1 FROM reused) RETURNING *
+            )
+            SELECT id AS "id!",shopping_list_id AS "shopping_list_id!",ingredient_id,unit_id,qty,is_purchased AS "is_purchased!",note,shopping_item_id,created_at AS "created_at!",updated_at AS "updated_at!" FROM reused
+            UNION ALL SELECT id,shopping_list_id,ingredient_id,unit_id,qty,is_purchased,note,shopping_item_id,created_at,updated_at FROM added"#,shopping_list_id,name).fetch_one(&mut *tx).await?;
+            tx.commit().await?;
+            Ok(row)
+        }
     }
 }
 
@@ -140,12 +168,18 @@ async fn add_ingredient(
     sqlx::query_as!(
         ShoppingListItem,
         r#"
-        INSERT INTO shopping_list_item (shopping_list_id, ingredient_id, unit_id, added_by_hand)
-        SELECT $1, ingredient.id, ingredient.unit_id, true
+        WITH done AS (
+          UPDATE shopping_source SET fulfilled=true WHERE line_id IN
+          (SELECT id FROM shopping_list_item WHERE shopping_list_id=$1 AND ingredient_id=$2 AND (is_purchased OR is_cleared))
+        )
+        INSERT INTO shopping_list_item (shopping_list_id, ingredient_id, unit_id, added_by_hand,wake_once)
+        SELECT $1, ingredient.id, ingredient.unit_id, true,true
         FROM ingredient
         WHERE ingredient.id = $2
         ON CONFLICT ON CONSTRAINT uq_shopping_list_item
-        DO UPDATE SET added_by_hand = true, is_cleared = false, is_purchased = false
+        DO UPDATE SET added_by_hand = true, is_cleared = false, is_purchased = false,request_id=uuidv7(),wake_once=true,
+        qty=CASE WHEN shopping_list_item.is_purchased THEN NULL ELSE shopping_list_item.qty END,
+        note=CASE WHEN shopping_list_item.is_purchased THEN NULL ELSE shopping_list_item.note END
         RETURNING id, shopping_list_id, ingredient_id, unit_id, qty, is_purchased, note, shopping_item_id, created_at, updated_at
         "#,
         shopping_list_id,
@@ -229,7 +263,8 @@ pub async fn remove_custom(
     sqlx::query_as!(
         ShoppingListItem,
         r#"
-        DELETE FROM shopping_list_item
+        UPDATE shopping_list_item SET added_by_hand = (ingredient_id IS NULL),
+        is_cleared = NOT EXISTS(SELECT 1 FROM shopping_source WHERE line_id=$1 AND NOT fulfilled)
         WHERE id = $1 AND shopping_list_id = $2 AND added_by_hand
         RETURNING id, shopping_list_id, ingredient_id, unit_id, qty, is_purchased, note, shopping_item_id, created_at, updated_at
         "#,
@@ -245,10 +280,11 @@ pub async fn remove_custom(
 /// not bring them back.
 pub async fn clear_bought(pool: &PgPool, shopping_list_id: Uuid) -> Result<u64, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    sqlx::query_scalar!("UPDATE shopping_source SET fulfilled=true WHERE line_id IN (SELECT id FROM shopping_list_item WHERE shopping_list_id=$1 AND is_purchased) RETURNING line_id",shopping_list_id).fetch_all(&mut *tx).await?;
     let removed = sqlx::query_scalar!(
         r#"
         DELETE FROM shopping_list_item
-        WHERE shopping_list_id = $1 AND ingredient_id IS NULL AND is_purchased
+        WHERE shopping_list_id = $1 AND ingredient_id IS NULL AND is_purchased AND NOT EXISTS (SELECT 1 FROM shopping_list WHERE id=$1 AND is_current)
         RETURNING id
         "#,
         shopping_list_id,
@@ -259,7 +295,7 @@ pub async fn clear_bought(pool: &PgPool, shopping_list_id: Uuid) -> Result<u64, 
         r#"
         UPDATE shopping_list_item
         SET is_cleared = true
-        WHERE shopping_list_id = $1 AND ingredient_id IS NOT NULL AND is_purchased AND NOT is_cleared
+        WHERE shopping_list_id = $1 AND is_purchased AND NOT is_cleared
         RETURNING id
         "#,
         shopping_list_id,

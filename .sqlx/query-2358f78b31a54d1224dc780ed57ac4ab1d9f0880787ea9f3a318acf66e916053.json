@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        INSERT INTO shopping_list_item (shopping_list_id, ingredient_id, unit_id, added_by_hand)\n        SELECT $1, ingredient.id, ingredient.unit_id, true\n        FROM ingredient\n        WHERE ingredient.id = $2\n        ON CONFLICT ON CONSTRAINT uq_shopping_list_item\n        DO UPDATE SET added_by_hand = true, is_cleared = false, is_purchased = false\n        RETURNING id, shopping_list_id, ingredient_id, unit_id, qty, is_purchased, note, shopping_item_id, created_at, updated_at\n        ",
+  "query": "\n        UPDATE shopping_list_item SET added_by_hand = (ingredient_id IS NULL),\n        is_cleared = NOT EXISTS(SELECT 1 FROM shopping_source WHERE line_id=$1 AND NOT fulfilled)\n        WHERE id = $1 AND shopping_list_id = $2 AND added_by_hand\n        RETURNING id, shopping_list_id, ingredient_id, unit_id, qty, is_purchased, note, shopping_item_id, created_at, updated_at\n        ",
   "describe": {
     "columns": [
       {
@@ -133,5 +133,5 @@
       false
     ]
   },
-  "hash": "46a5c4fdc3f18883c68a8270926eb5417b526d690356d5de6b77e09af4d8ae57"
+  "hash": "2358f78b31a54d1224dc780ed57ac4ab1d9f0880787ea9f3a318acf66e916053"
 }

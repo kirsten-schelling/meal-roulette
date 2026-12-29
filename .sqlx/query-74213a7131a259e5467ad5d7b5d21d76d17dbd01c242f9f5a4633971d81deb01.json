@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT ri.ingredient_id\n           FROM planned_meal pm JOIN recipe_ingredient ri ON ri.recipe_id = pm.recipe_id\n           WHERE pm.meal_plan_id = $1 AND NOT ri.is_optional\n             AND ($3::uuid IS NULL OR pm.recipe_id = $3)\n             AND NOT EXISTS (\n                 SELECT 1 FROM slept_ingredient\n                 WHERE household_id = $2 AND ingredient_id = ri.ingredient_id\n                   AND sleep_until >= CURRENT_DATE\n             )",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ingredient_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "recipe_ingredient",
+            "name": "ingredient_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "74213a7131a259e5467ad5d7b5d21d76d17dbd01c242f9f5a4633971d81deb01"
+}

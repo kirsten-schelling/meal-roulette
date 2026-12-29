@@ -9,7 +9,7 @@ use crate::features::library::components::ManageTab;
 use crate::features::recipe::cadence::describe;
 use crate::features::recipe::components::cadence_picker::CadencePicker;
 use crate::features::recipe::components::recipe_fields::{
-    positive_count, use_recipe_form, RecipeCatalogs, RecipeForm,
+    optional_time, positive_count, use_recipe_form, RecipeCatalogs, RecipeForm,
 };
 use crate::features::recipe::components::tag_picker::TagPicker;
 use crate::features::recipe::hooks::use_recipe::update_recipe;
@@ -72,10 +72,12 @@ fn value(field: DetailField, overview: &RecipeOverview) -> Element {
     let recipe = &overview.recipe;
     match field {
         DetailField::Title => rsx! { "{recipe.title}" },
+        DetailField::Difficulty if recipe.difficulty == 0 => rsx! { "Add rating" },
         DetailField::Difficulty => rsx! {
             DifficultyBadge { difficulty: recipe.difficulty }
         },
         DetailField::Healthiness => healthiness_badge(recipe.healthiness),
+        DetailField::Time if recipe.time_mins == 0 => rsx! { "Add time" },
         DetailField::Time => rsx! {
             span { class: "mr-num", "{recipe.time_mins} min" }
         },
@@ -242,14 +244,18 @@ impl DetailsEditor {
                 },
             ),
             DetailField::Difficulty => {
-                let o = overview.clone();
+                let (o, o_clear) = (overview.clone(), overview.clone());
                 self.editor(
                     overview,
                     true,
                     false,
                     rsx! {
                         Rating {
-                            value: Some(difficulty()),
+                            value: (difficulty() > 0).then_some(difficulty()),
+                            on_clear: move |_| {
+                                difficulty.set(0);
+                                self.save(&o_clear);
+                            },
                             scale: RatingScale::HighIsBad,
                             onchange: move |n: i16| {
                                 difficulty.set(n);
@@ -287,12 +293,12 @@ impl DetailsEditor {
                 true,
                 rsx! {
                     Input {
-                        kind: "number".to_string(),
+                        inputmode: "numeric".to_string(),
                         value: time_mins(),
                         autofocus: true,
                         oninput: move |e: FormEvent| time_mins.set(e.value()),
                         placeholder: "Minutes".to_string(),
-                        error: positive_count(&time_mins(), "Time").err(),
+                        error: optional_time(&time_mins()).err(),
                     }
                 },
             ),
@@ -302,7 +308,7 @@ impl DetailsEditor {
                 true,
                 rsx! {
                     Input {
-                        kind: "number".to_string(),
+                        inputmode: "numeric".to_string(),
                         value: servings(),
                         autofocus: true,
                         oninput: move |e: FormEvent| servings.set(e.value()),

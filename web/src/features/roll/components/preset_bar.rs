@@ -27,13 +27,11 @@ fn read_settings(preset: &RollPreset) -> Result<(RollSettings, Vec<String>), Str
 /// What the confirm dialog is asking about.
 #[derive(Clone, PartialEq)]
 enum Ask {
-    Update(Uuid, String),
+    Discard(Box<RollPreset>),
+    Reset,
     Delete(Uuid, String),
 }
 
-/// The preset chip: picking a preset applies it at once. The ⋯ menu saves the
-/// current rules as a new preset, updates or deletes the chosen one, or makes
-/// it the default. "(edited)" shows when the rules no longer match it.
 #[component]
 pub fn PresetBar(settings: Signal<RollSettings>) -> Element {
     let presets = use_get_roll_presets();
@@ -44,11 +42,13 @@ pub fn PresetBar(settings: Signal<RollSettings>) -> Element {
     let mut applied_default = use_signal(|| false);
     let mut ask = use_signal(|| None as Option<Ask>);
     let mut naming = use_signal(|| None as Option<String>);
+    let mut undo = use_signal(|| None::<RollPreset>);
     let mut busy = use_signal(|| false);
 
     // Returns whether it showed a warning, so the default preset is not retried.
     let mut apply = move |preset: &RollPreset| match read_settings(preset) {
         Ok((read, dropped)) => {
+            undo.set(None);
             baseline.set(Some(read.clone()));
             settings.set(read);
             selected.set(Some(preset.id));
@@ -82,7 +82,10 @@ pub fn PresetBar(settings: Signal<RollSettings>) -> Element {
         }
         if let Some(Ok(list)) = presets() {
             if let Some(preset) = list.iter().find(|p| p.is_default) {
-                if !UNREADABLE_DEFAULTS.peek().contains(&preset.id) && apply(preset) {
+                if *settings.peek() == RollSettings::initial()
+                    && !UNREADABLE_DEFAULTS.peek().contains(&preset.id)
+                    && apply(preset)
+                {
                     UNREADABLE_DEFAULTS.write().push(preset.id);
                 }
             }
@@ -100,7 +103,8 @@ pub fn PresetBar(settings: Signal<RollSettings>) -> Element {
         None => return rsx! {},
     };
     let chosen = selected().and_then(|id| list.iter().find(|p| p.id == id).cloned());
-    let edited = chosen.is_some() && baseline().as_ref() != Some(&settings());
+    let reset_to = baseline().unwrap_or_else(RollSettings::initial);
+    let edited = settings() != reset_to;
     let mut options = vec![SelectOption::new("", "No preset")];
     options.extend(list.iter().map(|p| {
         let label = if p.is_default {
@@ -116,20 +120,19 @@ pub fn PresetBar(settings: Signal<RollSettings>) -> Element {
         .unwrap_or_default();
     let chosen_name = chosen.as_ref().map(|p| p.name.clone()).unwrap_or_default();
     let can_make_default = chosen.as_ref().is_some_and(|p| !p.is_default);
-    let update_label = if chosen_name.is_empty() {
-        "Update preset".to_string()
-    } else {
-        format!("Update “{chosen_name}”")
-    };
-
     let on_pick = {
-        let list = list.clone();
+        let value = value.clone();
         move |picked: String| {
+            if busy() || picked == value {
+                return;
+            }
             match list.iter().find(|p| p.id.to_string() == picked) {
+                Some(preset) if edited => ask.set(Some(Ask::Discard(Box::new(preset.clone())))),
                 Some(preset) => {
                     apply(preset);
                 }
                 None => {
+                    undo.set(None);
                     selected.set(None);
                     baseline.set(None);
                 }
@@ -137,16 +140,27 @@ pub fn PresetBar(settings: Signal<RollSettings>) -> Element {
         }
     };
 
-    let mut update = move |id: Uuid| {
-        let current = settings();
-        let Ok(payload) = serde_json::to_value(&current) else {
+    let mut update = move |preset: RollPreset, restore: bool| {
+        if busy() {
             return;
+        }
+        let (current, payload) = if restore {
+            let Ok((previous, _)) = read_settings(&preset) else {
+                return;
+            };
+            (previous, preset.settings.clone())
+        } else {
+            let current = settings();
+            let Ok(payload) = serde_json::to_value(&current) else {
+                return;
+            };
+            (current, payload)
         };
         let mut presets = presets;
         busy.set(true);
         spawn(async move {
             match update_roll_preset(
-                id,
+                preset.id,
                 UpdateRollPreset {
                     name: None,
                     settings: Some(payload),
@@ -155,11 +169,17 @@ pub fn PresetBar(settings: Signal<RollSettings>) -> Element {
             .await
             {
                 Ok(_) => {
+                    undo.set((!restore).then_some(preset));
                     baseline.set(Some(current));
                     presets.restart();
                     toast.show(
                         Some("Updated".to_string()),
-                        "Preset updated.".to_string(),
+                        if restore {
+                            "Preset restored."
+                        } else {
+                            "Preset updated."
+                        }
+                        .to_string(),
                         Tone::Green,
                     );
                 }
@@ -237,6 +257,7 @@ pub fn PresetBar(settings: Signal<RollSettings>) -> Element {
             .await
             {
                 Ok(saved) => {
+                    undo.set(None);
                     selected.set(Some(saved.id));
                     baseline.set(Some(current));
                     presets.restart();
@@ -261,14 +282,28 @@ pub fn PresetBar(settings: Signal<RollSettings>) -> Element {
 
     rsx! {
         div { class: "mr-presetbar",
-            if let Some(Ask::Update(id, name)) = ask() {
+            if let Some(Ask::Discard(preset)) = ask() {
                 ConfirmDialog {
-                    title: format!("Update the preset “{name}”?"),
-                    confirm_label: "Update".to_string(),
-                    loading: busy(),
-                    on_confirm: move |_| update(id),
+                    title: format!("Load “{}” and discard your edits?", preset.name),
+                    confirm_label: "Discard edits".to_string(),
+                    on_confirm: move |_| {
+                        apply(&preset);
+                        ask.set(None);
+                    },
                     on_cancel: move |_| ask.set(None),
-                    Text { "It will hold the rules as they are now." }
+                    Text { "This replaces the current rules and dinner count." }
+                }
+            }
+            if let Some(Ask::Reset) = ask() {
+                ConfirmDialog {
+                    title: "Reset this roll?".to_string(),
+                    confirm_label: "Reset".to_string(),
+                    on_confirm: move |_| {
+                        settings.set(reset_to.clone());
+                        ask.set(None);
+                    },
+                    on_cancel: move |_| ask.set(None),
+                    Text { "Discard edits to the rules and dinner count. Saved presets stay the same." }
                 }
             }
             if let Some(Ask::Delete(id, name)) = ask() {
@@ -317,25 +352,13 @@ pub fn PresetBar(settings: Signal<RollSettings>) -> Element {
                 options,
                 onchange: on_pick,
             }
-            if edited {
-                span { class: "mr-presetbar__edited", "(edited)" }
+            if edited && chosen.is_some() {
+                span { class: "mr-presetbar__edited", "Edited" }
             }
             ActionMenu { label: "More preset actions".to_string(),
                 ActionMenuItem {
                     onclick: move |_| naming.set(Some(String::new())),
-                    "Save as new preset…"
-                }
-                ActionMenuItem {
-                    disabled: chosen_id.is_none() || !edited,
-                    onclick: {
-                        let name = chosen_name.clone();
-                        move |_| {
-                            if let Some(id) = chosen_id {
-                                ask.set(Some(Ask::Update(id, name.clone())));
-                            }
-                        }
-                    },
-                    "{update_label}"
+                    if chosen.is_some() { "Save as a copy…" } else { "Save as new preset…" }
                 }
                 ActionMenuItem {
                     disabled: !can_make_default,
@@ -358,6 +381,30 @@ pub fn PresetBar(settings: Signal<RollSettings>) -> Element {
                         }
                     },
                     "Delete preset"
+                }
+            }
+            if edited {
+                Button {
+                    variant: ButtonVariant::Ghost,
+                    disabled: busy(),
+                    onclick: move |_| ask.set(Some(Ask::Reset)),
+                    "Reset"
+                }
+                if let Some(preset) = chosen {
+                    Button {
+                        variant: ButtonVariant::Outline,
+                        loading: busy(),
+                        onclick: move |_| update(preset.clone(), false),
+                        "Update {chosen_name}"
+                    }
+                }
+            }
+            if let Some(previous) = undo().filter(|preset| Some(preset.id) == chosen_id) {
+                Button {
+                    variant: ButtonVariant::Ghost,
+                    disabled: busy(),
+                    onclick: move |_| update(previous.clone(), true),
+                    "Undo preset update"
                 }
             }
         }
