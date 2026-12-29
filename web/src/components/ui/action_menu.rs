@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 use std::rc::Rc;
 
-/// A small labelled "More" button that opens a short list of secondary
+/// A small "•••" button that opens a short list of secondary
 /// actions. It is a disclosure, not an ARIA menu: the list sits right after
 /// the button in tab order, Escape closes it and returns focus to the button,
 /// and pressing anywhere else closes it. `label` names the button for
@@ -32,7 +32,7 @@ pub fn ActionMenu(label: String, children: Element) -> Element {
                 aria_expanded: open(),
                 onmounted: move |e: MountedEvent| trigger.set(Some(e.data())),
                 onclick: move |_| open.set(!open()),
-                "More"
+                "•••"
             }
             if open() {
                 div {

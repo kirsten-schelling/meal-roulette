@@ -1692,7 +1692,6 @@ button.mr-chip--active::before {
 .mr-stale__body {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem;
 }
-.mr-listsummary { margin: 0 0 .75rem; color: var(--mr-text-muted); font-size: var(--mr-text-base); font-weight: var(--mr-weight-medium); }
 .mr-addcustom { display: flex; gap: var(--mr-space-2); margin: 0 0 .75rem; }
 .mr-addcustom .mr-input { flex: 1; min-width: 0; }
 .mr-dim { opacity: .5; }
@@ -1708,7 +1707,7 @@ button.mr-chip--active::before {
 /* the "bought" tick: round, so it reads apart from the square row-select box */
 .mr-buycheck {
   appearance: none; -webkit-appearance: none; margin: 0; display: block;
-  width: 24px; height: 24px; border-radius: 50%; cursor: pointer;
+  width: 24px; height: 24px; border-radius: var(--mr-radius-sm); cursor: pointer;
   border: 2px solid var(--mr-border-strong); background: var(--mr-surface);
   transition: background-color var(--mr-dur-fast) var(--mr-ease), border-color var(--mr-dur-fast) var(--mr-ease);
 }
@@ -1894,6 +1893,7 @@ button.mr-chip--active::before {
 .mr-linegroup__chev { width: 1rem; color: var(--mr-text-muted); }
 .mr-linegroup .mr-btn { min-height: 44px; }
 .mr-linesection {
+  display: flex; justify-content: space-between;
   margin: .9rem 0 .25rem; font-size: var(--mr-text-sm); font-weight: 700;
   text-transform: uppercase; letter-spacing: .04em; color: var(--mr-text-muted);
 }

@@ -396,24 +396,34 @@ fn ShoppingListView(plan_id: Option<Uuid>) -> Element {
         div { class: "mr-page",
             div { class: "mr-pagehead",
                 div { class: "mr-pagehead__titles",
-                    Heading { level: 1, "Shopping List" }
+                    Heading { level: 1, "Shopping" }
                 }
                 div { class: "mr-pagehead__actions",
                     if let Some(id) = plan_id {
                         AddToShop { plan_id: id }
                     }
-                    Button {
-                        variant: ButtonVariant::Outline,
-                        onclick: move |_| managing_categories.set(true),
-                        "Categories"
+                    if list_id.is_some() {
+                        span { class: "mr-shop-left", role: "status", "{to_buy} left" }
                     }
-                    Link { class: "mr-textlink", to: Route::PlannedMeals {}, "View week" }
+                    ActionMenu { label: "More shopping actions",
+                        ActionMenuItem { onclick: move |_| managing_categories.set(true), "Categories" }
+                        ActionMenuItem {
+                            onclick: move |_| {
+                                navigator().push(Route::PlannedMeals {});
+                            },
+                            "View week"
+                        }
+                    }
                 }
             }
             if let Some(id) = list_id {
                 AddListItem {
                     list_id: id,
                     recent: buy_again_items,
+                    sleeping: items
+                        .iter()
+                        .filter_map(|line| line.ingredient_id.zip(line.sleep_until))
+                        .collect::<Vec<_>>(),
                     on_added: move |line_id| {
                         recent.set(None);
                         ticks.write().remove(&line_id);
@@ -429,9 +439,6 @@ fn ShoppingListView(plan_id: Option<Uuid>) -> Element {
                     Alert { tone: Tone::Red, title: "Couldn't load the shopping list", "{error_message(e)}" }
                 },
                 Some(Ok(_)) => rsx! {
-                    p { class: "mr-listsummary", role: "status", aria_live: "polite",
-                        "{to_buy} to buy, {purchased_count} purchased, {sleeping_count} sleeping"
-                    }
                     if let Some(id) = recent() {
                         if let Some(line) = items.iter().find(|l| l.id == id && purchased(l)) {
                             Button {
@@ -443,7 +450,10 @@ fn ShoppingListView(plan_id: Option<Uuid>) -> Element {
                     }
                     for (label, section) in to_buy_sections {
                         if let Some(label) = label {
-                            h2 { class: "mr-linesection", "{label}" }
+                            h2 { class: "mr-linesection",
+                                "{label}"
+                                span { "{section.len()}" }
+                            }
                         }
                         ul { class: "mr-linelist",
                             for line in section.iter() {
@@ -483,7 +493,7 @@ fn ShoppingListView(plan_id: Option<Uuid>) -> Element {
                     }
                     if items.is_empty() && covered.is_empty() {
                         Text { muted: true,
-                            "Your shopping list is empty. Add an item above or choose dinners from your week."
+                            "Your shopping list is empty. Add an item or choose dinners from your week."
                         }
                     } else if all_bought {
                         div {
@@ -514,7 +524,7 @@ fn ShoppingListView(plan_id: Option<Uuid>) -> Element {
                                             "\u{25b8}"
                                         }
                                     }
-                                    "In basket ({purchased_count})"
+                                    "In basket · {purchased_count}"
                                 }
                                 Button {
                                     variant: ButtonVariant::Outline,
@@ -557,7 +567,7 @@ fn ShoppingListView(plan_id: Option<Uuid>) -> Element {
                                             "\u{25b8}"
                                         }
                                     }
-                                    "Covered by pantry ({covered.len()})"
+                                    "Covered by pantry · {covered.len()}"
                                 }
                             }
                             if covered_open() {
@@ -600,7 +610,7 @@ fn ShoppingListView(plan_id: Option<Uuid>) -> Element {
                                             "\u{25b8}"
                                         }
                                     }
-                                    "Sleeping ({sleeping_count})"
+                                    "Sleeping · {sleeping_count}"
                                 }
                             }
                             if sleeping_open() {

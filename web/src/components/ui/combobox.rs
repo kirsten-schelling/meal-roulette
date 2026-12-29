@@ -106,6 +106,8 @@ impl Picker {
 /// `on_manage` pins a quiet "manage this list" row to the bottom of the popup:
 /// a portal to wherever the catalog is maintained. Without a `label` the field is
 /// announced by its placeholder, for spots where a label is already shown beside it.
+/// `suggestions` replace the full list until something is typed. With `on_accept` a
+/// choice is submitted straight away, so the "Create" row reads "Add … as typed".
 ///
 /// Keyboard: Arrow Up/Down, Home and End move a highlight through the rows (the
 /// "Create" row included); Enter picks the highlighted row, or falls back to the
@@ -115,6 +117,7 @@ pub fn Combobox(
     label: Option<String>,
     placeholder: String,
     options: Vec<ComboOption>,
+    #[props(default)] suggestions: Vec<ComboOption>,
     mut picker: Signal<Picker>,
     on_create: Option<EventHandler<String>>,
     on_accept: Option<EventHandler<Picker>>,
@@ -133,7 +136,12 @@ pub fn Combobox(
     let text = picker.read().query.clone();
     let trimmed = text.trim().to_string();
     let q = trimmed.to_lowercase();
-    let filtered: Vec<ComboOption> = options
+    let offered = if q.is_empty() && !suggestions.is_empty() {
+        &suggestions
+    } else {
+        &options
+    };
+    let filtered: Vec<ComboOption> = offered
         .iter()
         .filter(|o| q.is_empty() || o.label.to_lowercase().contains(&q))
         .cloned()
@@ -324,7 +332,11 @@ pub fn Combobox(
                                     },
                                     onclick: move |_| pick.call(create_row),
                                     Icon { name: IconName::Plus }
-                                    "Create “{trimmed}”"
+                                    if on_accept.is_some() {
+                                        "Add “{trimmed}” as typed"
+                                    } else {
+                                        "Create “{trimmed}”"
+                                    }
                                 }
                             }
                         }
