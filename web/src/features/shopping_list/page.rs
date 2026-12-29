@@ -447,8 +447,7 @@ fn ShoppingListView(plan_id: Option<Uuid>) -> Element {
                                     on_tick: tick(line),
                                     if line.added_by_hand {
                                         {own_item_action(line)}
-                                    }
-                                    }
+                                    } else {
                                         ActionMenu { label: "More actions for {line.ingredient}",
                                             ActionMenuItem {
                                                 onclick: {
@@ -478,8 +477,7 @@ fn ShoppingListView(plan_id: Option<Uuid>) -> Element {
                         Text { muted: true,
                             "Your shopping list is empty. Add an item above or choose dinners from your week."
                         }
-                    }
-                    if !covered.is_empty() {
+                    } else if all_bought {
                         div {
                             class: "mr-empty mr-empty--inline",
                             role: "status",

@@ -195,3 +195,13 @@ pub async fn import_ingredient_lines(
         .await
         .map_err(server_fn_error)
 }
+
+#[server]
+pub async fn set_recipe_source(id: Uuid, source_url: Option<String>) -> Result<(), ServerFnError> {
+    use crate::server::{app_state, server_fn_error};
+    use api::features::recipe::repository;
+
+    repository::set_source_url(&app_state()?.db, id, source_url)
+        .await
+        .map_err(server_fn_error)
+}

@@ -86,11 +86,100 @@ pub async fn include(
 }
 
 pub async fn add_week(conn: &mut PgConnection, house: Uuid, plan: Uuid) -> Result<(), sqlx::Error> {
+    add_needed(conn, house, plan, None).await
+}
+
+/// Follows a dinner change on a plan whose ingredients are already on the list. Anything
+/// bought or added by hand stays.
+pub async fn replace_dinner(
+    conn: &mut PgConnection,
+    plan: Uuid,
+    old: Uuid,
+    new: Uuid,
+) -> Result<(), sqlx::Error> {
+    let house = sqlx::query_scalar!(
+        r#"SELECT household_id FROM meal_plan
+           WHERE id = $1 AND EXISTS (SELECT 1 FROM shopping_source WHERE plan_id = $1)"#,
+        plan
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(house) = house else {
+        return Ok(());
+    };
+    let dropped = sqlx::query_scalar!(
+        r#"DELETE FROM shopping_source source USING shopping_list_item line
+           WHERE line.id = source.line_id AND NOT line.is_purchased AND NOT source.fulfilled
+             AND source.plan_id = $1 AND source.recipe_id = $2
+             AND NOT EXISTS (
+                 SELECT 1 FROM planned_meal WHERE meal_plan_id = $1 AND recipe_id = $2
+             )
+           RETURNING source.line_id"#,
+        plan,
+        old
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    sqlx::query_scalar!(
+        r#"UPDATE shopping_list_item line SET is_cleared = true
+           WHERE id = ANY($1) AND NOT added_by_hand
+             AND NOT EXISTS (
+                 SELECT 1 FROM shopping_source WHERE line_id = line.id AND NOT fulfilled
+             )
+           RETURNING id"#,
+        &dropped
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    add_needed(conn, house, plan, Some(new)).await
+}
+
+/// Lists what the plan's dinners (or just `recipe`) need, leaving out optional and sleeping
+/// ingredients.
+async fn add_needed(
+    conn: &mut PgConnection,
+    house: Uuid,
+    plan: Uuid,
+    recipe: Option<Uuid>,
+) -> Result<(), sqlx::Error> {
     let list = for_household(conn, house).await?;
-    let ids=sqlx::query_scalar!("SELECT DISTINCT ri.ingredient_id FROM planned_meal pm JOIN recipe_ingredient ri ON ri.recipe_id=pm.recipe_id
-        WHERE pm.meal_plan_id=$1 AND NOT ri.is_optional AND NOT EXISTS(
-            SELECT 1 FROM slept_ingredient WHERE household_id=$2 AND ingredient_id=ri.ingredient_id AND sleep_until>=CURRENT_DATE
-        )",plan,house).fetch_all(&mut *conn).await?;
+    let ids = sqlx::query_scalar!(
+        r#"SELECT DISTINCT ri.ingredient_id
+           FROM planned_meal pm JOIN recipe_ingredient ri ON ri.recipe_id = pm.recipe_id
+           WHERE pm.meal_plan_id = $1 AND NOT ri.is_optional
+             AND ($3::uuid IS NULL OR pm.recipe_id = $3)
+             AND NOT EXISTS (
+                 SELECT 1 FROM slept_ingredient
+                 WHERE household_id = $2 AND ingredient_id = ri.ingredient_id
+                   AND sleep_until >= CURRENT_DATE
+             )"#,
+        plan,
+        house,
+        recipe
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    // A tick left over from an earlier shop doesn't cover this plan, so clear it first.
+    let earlier = sqlx::query_scalar!(
+        r#"UPDATE shopping_list_item line SET is_cleared = true
+           WHERE shopping_list_id = $1 AND ingredient_id = ANY($2)
+             AND is_purchased AND NOT is_cleared
+             AND NOT EXISTS (
+                 SELECT 1 FROM shopping_source WHERE line_id = line.id AND plan_id = $3
+             )
+           RETURNING id"#,
+        list.id,
+        &ids,
+        plan
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    sqlx::query_scalar!(
+        "UPDATE shopping_source SET fulfilled = true WHERE line_id = ANY($1) RETURNING line_id",
+        &earlier
+    )
+    .fetch_all(&mut *conn)
+    .await?;
     append(conn, list.id, Some(plan), None, &ids).await
 }
 

@@ -1,3 +1,4 @@
+use crate::features::shopping_list;
 use domain::planned_meal::{NewPlannedMeal, PlannedMeal, PlannedMealDetail, UpdatePlannedMeal};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -134,21 +135,36 @@ pub async fn update(
     Ok(meal)
 }
 
-/// Put a different recipe in a slot and return the slot as the plan page shows it.
+struct DinnerSlot {
+    meal_plan_id: Uuid,
+    recipe_id: Uuid,
+}
+
+/// Put a different recipe in a slot, bring the shopping list along, and return the slot as
+/// the plan page shows it.
 pub async fn set_recipe(
     pool: &PgPool,
     id: Uuid,
     recipe_id: Uuid,
 ) -> Result<PlannedMealDetail, sqlx::Error> {
-    update(
-        pool,
-        id,
-        UpdatePlannedMeal {
-            recipe_id: Some(recipe_id),
-            ..UpdatePlannedMeal::default()
-        },
+    let mut tx = pool.begin().await?;
+    let old = sqlx::query_as!(
+        DinnerSlot,
+        "SELECT meal_plan_id, recipe_id FROM planned_meal WHERE id = $1 FOR UPDATE",
+        id
     )
+    .fetch_one(&mut *tx)
     .await?;
+    sqlx::query_scalar!(
+        "UPDATE planned_meal SET recipe_id = $2 WHERE id = $1 RETURNING id",
+        id,
+        recipe_id
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    shopping_list::current::replace_dinner(&mut tx, old.meal_plan_id, old.recipe_id, recipe_id)
+        .await?;
+    tx.commit().await?;
     get_detail(pool, id).await
 }
 

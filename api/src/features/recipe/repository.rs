@@ -238,6 +238,22 @@ where
     Ok(recipe)
 }
 
+/// Saves, changes or (with `None`) removes the link to the original recipe page.
+pub async fn set_source_url(
+    pool: &PgPool,
+    id: Uuid,
+    source_url: Option<String>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query_scalar!(
+        "UPDATE recipe SET source_url = $2 WHERE id = $1 RETURNING id",
+        id,
+        source_url
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(())
+}
+
 pub async fn drafts(pool: &PgPool) -> Result<Vec<RecipeDraft>, sqlx::Error> {
     let home = household::repository::default_household(pool).await?;
     sqlx::query_as!(
@@ -592,6 +608,15 @@ mod tests {
             );
         }
         assert!(drafts(&pool).await.unwrap().is_empty());
+
+        let refused = set_source_url(&pool, copied.id, Some("not a link".into())).await;
+        assert_eq!(
+            AppError::from(refused.unwrap_err()).to_string(),
+            "Enter a full web link, starting with https://."
+        );
+        set_source_url(&pool, copied.id, None).await.unwrap();
+        let detail = get_detail(&pool, copied.id).await.unwrap();
+        assert!(detail.overview.source_url.is_none());
     }
 
     fn update_to(

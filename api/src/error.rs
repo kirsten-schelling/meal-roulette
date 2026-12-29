@@ -95,6 +95,7 @@ fn constraint_message(constraint: &str) -> Option<AppError> {
             invalid("A gap must be between 1 and 52 weeks.")
         }
         "chk_recipe_gap_order" => invalid("The shortest gap can't be longer than the longest."),
+        "recipe_source_url_check" => invalid("Enter a full web link, starting with https://."),
         "chk_recipe_time_mins_nonnegative" => invalid("Time cannot be negative."),
         "chk_recipe_servings_positive" => invalid("Servings must be at least 1."),
         "chk_recipe_ingredient_qty_positive" => invalid("Each quantity must be more than 0."),

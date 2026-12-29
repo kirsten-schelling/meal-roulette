@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH extras AS (\n                INSERT INTO ingredient (name, unit_id)\n                SELECT extra.name, unit.id FROM (VALUES ('Salt'), ('Chilli')) AS extra(name)\n                CROSS JOIN unit WHERE unit.name='g' RETURNING id, name\n             ), sleep AS (\n                INSERT INTO slept_ingredient (household_id, ingredient_id, sleep_until)\n                SELECT $1, id, current_date + 7 FROM extras WHERE name='Salt'\n             )\n             INSERT INTO recipe_ingredient (recipe_id, ingredient_id, qty, is_optional)\n             SELECT $2, id, 1, name='Chilli' FROM extras RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "recipe_ingredient",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "08896fa1dd73a392672aa194f9c810e61218def8053239b9540a68ad736e0f7d"
+}

@@ -158,7 +158,7 @@ pub fn IngredientDialog(
                         summary { "Advanced details" }
                         Input {
                             label: "Purchase size (optional)".to_string(),
-                            inputmode: "numeric".to_string(),
+                            inputmode: "decimal".to_string(),
                             value: purchase_size(),
                             oninput: move |e: FormEvent| purchase_size.set(e.value()),
                             placeholder: "e.g. 400".to_string(),

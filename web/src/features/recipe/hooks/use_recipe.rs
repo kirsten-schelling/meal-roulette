@@ -8,7 +8,7 @@ use uuid::Uuid;
 pub use crate::server::api::recipe::{
     add_recipe_ingredient, copy_recipe, delete_recipe, delete_recipe_draft,
     import_ingredient_lines, import_recipe_from_url, remove_recipe_ingredient, save_recipe_draft,
-    update_recipe, update_recipe_ingredient, update_recipes,
+    set_recipe_source, update_recipe, update_recipe_ingredient, update_recipes,
 };
 
 #[derive(Clone, Copy)]

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE shopping_list_item line SET is_cleared = true\n           WHERE id = ANY($1) AND NOT added_by_hand\n             AND NOT EXISTS (\n                 SELECT 1 FROM shopping_source WHERE line_id = line.id AND NOT fulfilled\n             )\n           RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "shopping_list_item",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e6ffca51984381fa1d26bc9f7ae4060fd77cae32846a6d7c94b190802b964fc2"
+}

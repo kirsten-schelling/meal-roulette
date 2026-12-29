@@ -402,6 +402,75 @@ mod tests {
         assert_eq!(after.items[1].id, bags.id);
     }
 
+    async fn keep(pool: &PgPool, recipe: Uuid) -> Uuid {
+        crate::features::roll::service::keep_roll(
+            pool,
+            domain::roll::KeepRollRequest {
+                household_id: None,
+                seed: None,
+                constraints: Default::default(),
+                recipe_ids: vec![recipe],
+            },
+        )
+        .await
+        .unwrap()
+        .plan
+        .id
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn keeping_a_week_lists_ingredients_still_ticked_from_the_last_shop(pool: PgPool) {
+        let f = fixture(&pool).await;
+        keep(&pool, f.rice_recipe).await;
+        let line = current::load(&pool).await.unwrap().items[0].id;
+        set_purchased(&pool, line, true).await.unwrap();
+
+        keep(&pool, f.rice_recipe).await;
+
+        let after = current::load(&pool).await.unwrap();
+        assert_eq!(names(&after.items), ["Rice"]);
+        assert!(!after.items[0].is_purchased);
+        assert_eq!(after.items[0].used_in, ["Rice bowl"]);
+        assert_eq!(after.items[0].qty, Some(100.into()));
+        let purchases = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "count!" FROM purchase WHERE line_id = $1"#,
+            line
+        );
+        assert_eq!(purchases.fetch_one(&pool).await.unwrap(), 1);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn changing_a_kept_dinner_updates_only_what_that_dinner_needed(pool: PgPool) {
+        use crate::features::planned_meal::repository::{list_detail, set_recipe};
+        let f = fixture(&pool).await;
+        let pasta = sqlx::query_scalar!("SELECT id FROM recipe WHERE title = 'Pasta'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let plan = keep(&pool, f.rice_recipe).await;
+        let shop = current::load(&pool).await.unwrap();
+        add(&pool, shop.list.id, NewListLine::Item("Bin bags".into()))
+            .await
+            .unwrap();
+        let dinner = list_detail(&pool, plan).await.unwrap()[0].id;
+
+        set_recipe(&pool, dinner, pasta).await.unwrap();
+        let after = current::load(&pool).await.unwrap();
+        assert_eq!(names(&after.items), ["Spaghetti", "Bin bags"]);
+
+        let spaghetti = after.items[0].id;
+        set_purchased(&pool, spaghetti, true).await.unwrap();
+        set_recipe(&pool, dinner, f.rice_recipe).await.unwrap();
+        let after = current::load(&pool).await.unwrap();
+        let mut listed = names(&after.items);
+        listed.sort_unstable();
+        assert_eq!(listed, ["Bin bags", "Rice", "Spaghetti"]);
+        assert!(after
+            .items
+            .iter()
+            .all(|l| l.is_purchased == (l.id == spaghetti)));
+    }
+
     #[sqlx::test(migrations = "./migrations")]
     async fn current_shop_previews_sleep_and_includes_selected_ingredients_once(pool: PgPool) {
         let f = fixture(&pool).await;

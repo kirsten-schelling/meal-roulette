@@ -1,10 +1,21 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT recipe.id, recipe.household_id, recipe.title, recipe.difficulty,\n               recipe.time_mins, recipe.servings, recipe.healthiness,\n               recipe.min_gap_weeks, recipe.max_gap_weeks,\n               recipe.main_protein_id, recipe.cuisine_id, recipe.created_at, recipe.updated_at,\n               cuisine.name AS \"cuisine?\", protein.name AS \"protein?\",\n               COALESCE(array_agg(tag.id ORDER BY tag.name, tag.id)\n                        FILTER (WHERE tag.id IS NOT NULL), '{}') AS \"tag_ids!\",\n               COALESCE(array_agg(tag.name ORDER BY tag.name, tag.id)\n                        FILTER (WHERE tag.id IS NOT NULL), '{}') AS \"tag_names!\"\n        FROM recipe\n        LEFT JOIN cuisine ON cuisine.id = recipe.cuisine_id\n        LEFT JOIN protein ON protein.id = recipe.main_protein_id\n        LEFT JOIN recipe_tag ON recipe_tag.recipe_id = recipe.id\n        LEFT JOIN tag ON tag.id = recipe_tag.tag_id\n        WHERE $1::uuid IS NULL OR recipe.id = $1\n        GROUP BY recipe.id, cuisine.name, protein.name\n        ORDER BY recipe.created_at DESC\n        ",
+  "query": "\n        SELECT recipe.source_url, recipe.id, recipe.household_id, recipe.title, recipe.difficulty,\n               recipe.time_mins, recipe.servings, recipe.healthiness,\n               recipe.min_gap_weeks, recipe.max_gap_weeks,\n               recipe.main_protein_id, recipe.cuisine_id, recipe.created_at, recipe.updated_at,\n               cuisine.name AS \"cuisine?\", protein.name AS \"protein?\",\n               ARRAY(\n                   SELECT DISTINCT names.name\n                   FROM recipe_ingredient ri\n                   JOIN ingredient i ON i.id = ri.ingredient_id\n                   LEFT JOIN ingredient_alias a ON a.ingredient_id = i.id\n                   CROSS JOIN LATERAL (VALUES (i.name), (a.phrase)) names(name)\n                   WHERE ri.recipe_id = recipe.id AND names.name IS NOT NULL\n               ) AS \"ingredient_names!\",\n               (SELECT MAX(cooked_on) FROM cook_log WHERE recipe_id = recipe.id) AS \"last_cooked?\",\n               COALESCE(array_agg(tag.id ORDER BY tag.name, tag.id)\n                        FILTER (WHERE tag.id IS NOT NULL), '{}') AS \"tag_ids!\",\n               COALESCE(array_agg(tag.name ORDER BY tag.name, tag.id)\n                        FILTER (WHERE tag.id IS NOT NULL), '{}') AS \"tag_names!\"\n        FROM recipe\n        LEFT JOIN cuisine ON cuisine.id = recipe.cuisine_id\n        LEFT JOIN protein ON protein.id = recipe.main_protein_id\n        LEFT JOIN recipe_tag ON recipe_tag.recipe_id = recipe.id\n        LEFT JOIN tag ON tag.id = recipe_tag.tag_id\n        WHERE $1::uuid IS NULL OR recipe.id = $1\n        GROUP BY recipe.id, cuisine.name, protein.name\n        ORDER BY recipe.created_at DESC\n        ",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "source_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "recipe",
+            "name": "source_url"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
         "name": "id",
         "type_info": "Uuid",
         "origin": {
@@ -15,7 +26,7 @@
         }
       },
       {
-        "ordinal": 1,
+        "ordinal": 2,
         "name": "household_id",
         "type_info": "Uuid",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "title",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "difficulty",
         "type_info": "Int2",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "time_mins",
         "type_info": "Int2",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "servings",
         "type_info": "Int2",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "healthiness",
         "type_info": "Int2",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "min_gap_weeks",
         "type_info": "Int2",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "max_gap_weeks",
         "type_info": "Int2",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "main_protein_id",
         "type_info": "Uuid",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "cuisine_id",
         "type_info": "Uuid",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -136,7 +147,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -147,7 +158,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "cuisine?",
         "type_info": "Text",
         "origin": {
@@ -158,7 +169,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "protein?",
         "type_info": "Text",
         "origin": {
@@ -169,13 +180,25 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
+        "name": "ingredient_names!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 17,
+        "name": "last_cooked?",
+        "type_info": "Date",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 18,
         "name": "tag_ids!",
         "type_info": "UuidArray",
         "origin": "Expression"
       },
       {
-        "ordinal": 16,
+        "ordinal": 19,
         "name": "tag_names!",
         "type_info": "TextArray",
         "origin": "Expression"
@@ -187,6 +210,7 @@
       ]
     },
     "nullable": [
+      true,
       false,
       true,
       false,
@@ -203,8 +227,10 @@
       false,
       false,
       null,
+      null,
+      null,
       null
     ]
   },
-  "hash": "b902b21f4e2cf578de7e954e099c9f103bf10d25b391577c670c0904b789402d"
+  "hash": "5d408422e1376195fe86381e048c8b471409310b2d415af0dc1ca535560156bd"
 }

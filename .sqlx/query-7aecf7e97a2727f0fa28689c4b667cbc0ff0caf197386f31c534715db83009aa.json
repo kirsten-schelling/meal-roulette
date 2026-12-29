@@ -1,0 +1,87 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH item AS (\n                INSERT INTO shopping_item(name) VALUES(btrim($2)) ON CONFLICT ((lower(name))) DO UPDATE SET name=shopping_item.name RETURNING id\n            ), reused AS (\n                UPDATE shopping_list_item SET is_purchased=false,request_id=uuidv7(),wake_once=true,is_cleared=false\n                WHERE id=(SELECT id FROM shopping_list_item WHERE shopping_list_id=$1 AND shopping_item_id=(SELECT id FROM item) ORDER BY is_cleared,is_purchased LIMIT 1) RETURNING *\n            ), added AS (\n                INSERT INTO shopping_list_item(shopping_list_id,shopping_item_id,added_by_hand)\n                SELECT $1,id,true FROM item WHERE NOT EXISTS(SELECT 1 FROM reused) RETURNING *\n            )\n            SELECT id AS \"id!\",shopping_list_id AS \"shopping_list_id!\",ingredient_id,unit_id,qty,is_purchased AS \"is_purchased!\",note,shopping_item_id,created_at AS \"created_at!\",updated_at AS \"updated_at!\" FROM reused\n            UNION ALL SELECT id,shopping_list_id,ingredient_id,unit_id,qty,is_purchased,note,shopping_item_id,created_at,updated_at FROM added",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "shopping_list_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "ingredient_id",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "unit_id",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "qty",
+        "type_info": "Numeric",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "is_purchased!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "note",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "shopping_item_id",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "created_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "updated_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "7aecf7e97a2727f0fa28689c4b667cbc0ff0caf197386f31c534715db83009aa"
+}

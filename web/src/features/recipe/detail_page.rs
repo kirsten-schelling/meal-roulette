@@ -9,7 +9,9 @@ use crate::features::recipe::components::ingredient_composer::{parse_qty, Ingred
 use crate::features::recipe::components::ingredient_line::RecipeLine;
 use crate::features::recipe::components::recipe_details::use_details_editor;
 use crate::features::recipe::components::recipe_fields::{options_from, use_recipe_catalogs};
-use crate::features::recipe::components::{CookMode, CopyRecipeDialog, IngredientTable};
+use crate::features::recipe::components::{
+    CookMode, CopyRecipeDialog, IngredientTable, SourceLink,
+};
 use crate::features::recipe::hooks::use_recipe::{
     add_recipe_ingredient, delete_recipe, use_get_recipe_detail,
 };
@@ -188,7 +190,14 @@ pub fn RecipePage(id: Uuid) -> Element {
                 div { class: "mr-recipe-page mr-recipe-edit",
                     section { class: "mr-card mr-recipe-page__summary",
                         div { class: "mr-card__header", "Summary" }
-                        div { class: "mr-card__body", {editor.summary(&loaded.overview)} }
+                        div { class: "mr-card__body",
+                            {editor.summary(&loaded.overview)}
+                            SourceLink {
+                                recipe_id: recipe.id,
+                                saved: source.clone(),
+                                on_saved: move |_| detail.restart(),
+                            }
+                        }
                     }
 
                     section { class: "mr-card mr-recipe-page__ingredients",

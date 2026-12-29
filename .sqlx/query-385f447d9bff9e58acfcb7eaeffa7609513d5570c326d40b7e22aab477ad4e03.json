@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO shopping_source(line_id,plan_id,recipe_id,title,qty,unit_id)\n      SELECT li.id,$2,r.id,r.title,ri.qty,i.unit_id FROM shopping_list_item li\n      JOIN ingredient i ON i.id=li.ingredient_id JOIN recipe_ingredient ri ON ri.ingredient_id=i.id JOIN recipe r ON r.id=ri.recipe_id\n      WHERE li.shopping_list_id=$1 AND li.ingredient_id=ANY($4) AND NOT li.is_purchased\n      AND (r.id=$3 OR EXISTS(SELECT 1 FROM planned_meal pm WHERE pm.meal_plan_id=$2 AND pm.recipe_id=r.id AND NOT EXISTS(SELECT 1 FROM cook_log WHERE planned_meal_id=pm.id)))\n      ON CONFLICT(line_id,plan_id,recipe_id) DO UPDATE SET qty=excluded.qty,title=excluded.title,unit_id=excluded.unit_id,fulfilled=false\n      WHERE NOT shopping_source.fulfilled OR excluded.plan_id IS NULL RETURNING line_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "line_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "shopping_source",
+            "name": "line_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "385f447d9bff9e58acfcb7eaeffa7609513d5570c326d40b7e22aab477ad4e03"
+}

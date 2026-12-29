@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        INSERT INTO slept_ingredient (household_id, ingredient_id, sleep_until)\n        SELECT DISTINCT $1::uuid, picked.ingredient_id, CURRENT_DATE + 7 * $3::int\n        FROM UNNEST($2::uuid[]) AS picked(ingredient_id)\n        ON CONFLICT ON CONSTRAINT uq_slept_ingredient\n        DO UPDATE SET sleep_until = EXCLUDED.sleep_until\n        RETURNING id, household_id, ingredient_id, sleep_until, created_at, updated_at\n        ",
+  "query": "INSERT INTO shopping_list(household_id,is_current,name) VALUES($1,true,'Shopping')\n    ON CONFLICT (household_id) WHERE is_current DO UPDATE SET is_current=true\n    RETURNING id,household_id,meal_plan_id,name,created_at,updated_at",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "slept_ingredient",
+            "table": "shopping_list",
             "name": "id"
           }
         }
@@ -20,30 +20,30 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "slept_ingredient",
+            "table": "shopping_list",
             "name": "household_id"
           }
         }
       },
       {
         "ordinal": 2,
-        "name": "ingredient_id",
+        "name": "meal_plan_id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "slept_ingredient",
-            "name": "ingredient_id"
+            "table": "shopping_list",
+            "name": "meal_plan_id"
           }
         }
       },
       {
         "ordinal": 3,
-        "name": "sleep_until",
-        "type_info": "Date",
+        "name": "name",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "slept_ingredient",
-            "name": "sleep_until"
+            "table": "shopping_list",
+            "name": "name"
           }
         }
       },
@@ -53,7 +53,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "slept_ingredient",
+            "table": "shopping_list",
             "name": "created_at"
           }
         }
@@ -64,7 +64,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "slept_ingredient",
+            "table": "shopping_list",
             "name": "updated_at"
           }
         }
@@ -72,19 +72,17 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "UuidArray",
-        "Int4"
+        "Uuid"
       ]
     },
     "nullable": [
       false,
       false,
-      false,
-      false,
+      true,
+      true,
       false,
       false
     ]
   },
-  "hash": "f1265df21620e1fe654ff1a6685ebc9850f049fa5c7ba340c50211e77d4f4d25"
+  "hash": "e2a527fc2a768d3e471b6658718fdc0c98f0e6c01829e389f972e6f940e0f492"
 }

@@ -283,18 +283,18 @@ the guess. `phrase` (`chk_ingredient_alias_phrase_normalised`: non-empty, lower 
 
 **`recipe`**: recipe header and roll attributes.
 
-| Column            | Notes                                                                        |
-| ----------------- | ---------------------------------------------------------------------------- |
-| `title`           | `uq_recipe_household_title` with `household_id`                              |
-| `difficulty`      | `smallint`, `0` if unrated or `1` through `5` when rated                     |
-| `time_mins`       | `smallint`, `0` if unknown or a positive number of minutes                   |
-| `source_url`      | Optional original recipe link, HTTP or HTTPS                                 |
-| `servings`        | `smallint`, `> 0` - feeds leftovers planning later                           |
-| `healthiness`     | `smallint`, nullable, `BETWEEN 1 AND 5`                                      |
-| `min_gap_weeks`   | `smallint`, nullable, 1 to 52: weeks to wait after a cook                    |
-| `max_gap_weeks`   | `smallint`, nullable, 1 to 52, at least `min_gap_weeks`: weeks to pull in    |
-| `main_protein_id` | FK → `protein`, nullable                                                     |
-| `cuisine_id`      | FK → `cuisine`, nullable                                                     |
+| Column            | Notes                                                                     |
+| ----------------- | ------------------------------------------------------------------------- |
+| `title`           | `uq_recipe_household_title` with `household_id`                           |
+| `difficulty`      | `smallint`, `0` if unrated or `1` through `5` when rated                  |
+| `time_mins`       | `smallint`, `0` if unknown or a positive number of minutes                |
+| `source_url`      | Optional original recipe link, HTTP or HTTPS                              |
+| `servings`        | `smallint`, `> 0` - feeds leftovers planning later                        |
+| `healthiness`     | `smallint`, nullable, `BETWEEN 1 AND 5`                                   |
+| `min_gap_weeks`   | `smallint`, nullable, 1 to 52: weeks to wait after a cook                 |
+| `max_gap_weeks`   | `smallint`, nullable, 1 to 52, at least `min_gap_weeks`: weeks to pull in |
+| `main_protein_id` | FK → `protein`, nullable                                                  |
+| `cuisine_id`      | FK → `cuisine`, nullable                                                  |
 
 **`recipe_draft`** stores unfinished ideas separately from eligible recipes.
 Each household owns its drafts, with a JSON snapshot of the editor and a revision for

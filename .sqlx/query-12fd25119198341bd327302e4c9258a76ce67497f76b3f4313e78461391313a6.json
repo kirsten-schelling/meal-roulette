@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE shopping_list_item line SET ingredient_id=$2,shopping_item_id=NULL,unit_id=i.unit_id\n    FROM shopping_list l, ingredient i WHERE l.id=line.shopping_list_id AND l.is_current AND i.id=$2 AND line.shopping_item_id=$1\n    AND line.id=(SELECT id FROM shopping_list_item WHERE shopping_list_id=l.id AND shopping_item_id=$1 AND NOT is_cleared ORDER BY is_purchased,created_at LIMIT 1)\n    AND NOT EXISTS(SELECT 1 FROM shopping_list_item WHERE shopping_list_id=l.id AND ingredient_id=$2) RETURNING line.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "shopping_list_item",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "12fd25119198341bd327302e4c9258a76ce67497f76b3f4313e78461391313a6"
+}
