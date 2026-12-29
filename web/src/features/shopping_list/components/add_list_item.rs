@@ -7,13 +7,16 @@ use domain::shopping_list_item::NewListLine;
 use std::collections::HashSet;
 
 use crate::features::shopping_list::hooks::use_shopping_list::add_list_line;
-use crate::models::error_message;
+use crate::models::{date_label, error_message};
+use time::Date;
 use uuid::Uuid;
 
 #[component]
 pub fn AddListItem(
     list_id: Uuid,
     mut recent: Resource<Result<Vec<BuyAgain>, ServerFnError>>,
+    /// Ingredients asleep on this list, with the date each one comes back.
+    sleeping: Vec<(Uuid, Date)>,
     on_added: EventHandler<Uuid>,
 ) -> Element {
     let ingredients = use_get_ingredients();
@@ -26,19 +29,37 @@ pub fn AddListItem(
     if let Some(Ok(list)) = &*ingredients.read() {
         for ingredient in list {
             ingredient_ids.insert(ingredient.id);
-            options.push(
-                ComboOption::new(ingredient.id, ingredient.name.clone()).with_hint("Ingredient"),
-            );
+            let hint = sleeping
+                .iter()
+                .find(|(id, _)| *id == ingredient.id)
+                .map(|(_, until)| format!("Sleeping until {}", date_label(*until)))
+                .unwrap_or_default();
+            options.push(ComboOption::new(ingredient.id, ingredient.name.clone()).with_hint(hint));
         }
     }
     if let Some(Ok(list)) = &*items.read() {
         options.extend(
             list.iter()
                 .filter(|i| i.ingredient_id.is_none())
-                .map(|i| ComboOption::new(i.id, i.name.clone()).with_hint("Item")),
+                .map(|i| ComboOption::new(i.id, i.name.clone())),
         );
     }
     options.sort_by_key(|o| o.label.to_lowercase());
+    let suggestions: Vec<ComboOption> = match recent() {
+        Some(Ok(rows)) => rows
+            .into_iter()
+            .map(|r| {
+                let hint = match r.days {
+                    days if r.interval.is_some_and(|n| days >= n) => "Due soon".to_string(),
+                    0 => "Bought today".to_string(),
+                    1 => "Bought yesterday".to_string(),
+                    days => format!("Bought {days} days ago"),
+                };
+                ComboOption::new(r.id, r.name).with_hint(hint)
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
     let submit = use_callback(move |p: Picker| {
         let name = p.query.trim().to_string();
         if busy() {
@@ -91,53 +112,27 @@ pub fn AddListItem(
                     submit.call(chosen.clone());
                 },
                 Combobox {
-                    label: "Add an item".to_string(),
-                    placeholder: "Search or type a new item".to_string(),
+                    placeholder: "Add an item".to_string(),
                     options,
+                    suggestions,
                     picker,
                     enterkeyhint: "done".to_string(),
                     on_accept: move |p| submit.call(p),
                 }
-                Button {
-                    variant: ButtonVariant::Solid,
-                    size: Size::Lg,
-                    loading: busy(),
-                    disabled: picker.read().query.trim().is_empty(),
-                    submit: true,
-                    "Add"
+                // Pressing Add must not take focus from the field, or the phone keyboard closes.
+                span { onmousedown: move |e| e.prevent_default(),
+                    Button {
+                        variant: ButtonVariant::Solid,
+                        size: Size::Lg,
+                        loading: busy(),
+                        disabled: picker.read().query.trim().is_empty(),
+                        submit: true,
+                        "Add"
+                    }
                 }
             }
             if !message().is_empty() {
                 div { role: "status", "{message}" }
-            }
-        }
-        if let Some(Ok(rows)) = recent() {
-            if !rows.is_empty() {
-                div { class: "mr-buy-again",
-                    span { "Buy again" }
-                    for r in rows {
-                        {
-                            let due = r.interval.is_some_and(|n| r.days >= n);
-                            let label = if due {
-                                format!("{} · last bought {} days ago · Due soon", r.name, r.days)
-                            } else {
-                                format!("{} · {} days ago", r.name, r.days)
-                            };
-                            rsx! {
-                                Button {
-                                    variant: ButtonVariant::Outline,
-                                    disabled: busy(),
-                                    onclick: move |_| {
-                                        let mut p = Picker::default();
-                                        p.pick(ComboOption::new(r.id, r.name.clone()));
-                                        submit.call(p);
-                                    },
-                                    "+ {label}"
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
     }
