@@ -531,7 +531,9 @@ pub fn Recipes() -> Element {
                     ActionMenu { label: "More recipe list actions",
                         if list_view {
                             ActionMenuItem { onclick: move |_| selecting.set(true), "Select recipes" }
-                            ActionMenuItem { onclick: move |_| view.set(RecipeView::Table), "Table view" }
+                            if view.has_table() {
+                                ActionMenuItem { onclick: move |_| view.set(RecipeView::Table), "Table view" }
+                            }
                         } else {
                             ActionMenuItem {
                                 onclick: move |_| {
@@ -591,7 +593,7 @@ pub fn Recipes() -> Element {
                     }
                 }
                 Some(Ok(_)) => rsx! {
-                    div { class: "mr-tablepanel", aria_live: "polite",
+                    div { class: "mr-tablepanel mr-recipe-table", aria_live: "polite",
                         DataTable::<RecipeOverview> {
                             columns: columns.clone(),
                             rows: visible(),
