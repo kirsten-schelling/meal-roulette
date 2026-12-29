@@ -166,7 +166,8 @@ pub fn IngredientTable(lines: Vec<RecipeIngredient>, on_changed: EventHandler<()
             Some(d) => rsx! {
                 div { class: "mr-line-edit__qty", onkeydown: keys,
                     Input {
-                        kind: "number".to_string(),
+                        label: "Amount".to_string(),
+                        inputmode: "decimal".to_string(),
                         value: d.qty.clone(),
                         autofocus: true,
                         placeholder: "Optional".to_string(),
@@ -187,6 +188,7 @@ pub fn IngredientTable(lines: Vec<RecipeIngredient>, on_changed: EventHandler<()
             Some(d) => rsx! {
                 div { onkeydown: keys,
                     Input {
+                        label: "Note".to_string(),
                         value: d.note.clone(),
                         oninput: move |e: FormEvent| {
                             if let Some(d) = draft.write().as_mut() {

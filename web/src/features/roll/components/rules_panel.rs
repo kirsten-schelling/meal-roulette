@@ -5,9 +5,6 @@ use crate::features::roll::components::{
 use crate::features::roll::settings::RollSettings;
 use dioxus::prelude::*;
 
-/// Every rule of the roll in one list: the count rules, then the caps every
-/// dinner follows, with one builder to add more. Shows a line about the rules
-/// when folded.
 #[component]
 pub fn RulesPanel(
     settings: Signal<RollSettings>,
@@ -16,14 +13,15 @@ pub fn RulesPanel(
     ontoggle: EventHandler<bool>,
     #[props(optional)] load_error: Option<String>,
 ) -> Element {
-    let current = settings();
+    let mut current = settings();
+    current.tags.clear();
     let lines = current.lines();
     let caps = current.every_dinner;
     let empty = lines.is_empty() && caps.count() == 0;
 
     rsx! {
         Collapsible {
-            title: "Rules".to_string(),
+            title: "More rules".to_string(),
             summary: current.rules_summary(),
             open,
             ontoggle,
@@ -32,7 +30,7 @@ pub fn RulesPanel(
             }
             if empty {
                 div { class: "mr-rules__empty",
-                    Text { muted: true, "No rules yet." }
+                    Text { "Choose ingredients, proteins, cuisines or limits for each dinner." }
                 }
             } else {
                 ul { class: "mr-rules__list", aria_label: "Rules",

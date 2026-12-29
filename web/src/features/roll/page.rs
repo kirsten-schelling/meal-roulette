@@ -9,14 +9,14 @@ use crate::features::protein::hooks::use_protein::use_get_proteins;
 use crate::features::recipe::components::recipe_seed::RecipeSeed;
 use crate::features::recipe::components::AddRecipeDialog;
 use crate::features::roll::components::{
-    ConflictAlert, FixButtons, PresetBar, RecipePickDialog, RollBar, RollErrorAlert, RollFailure,
-    RollHero, RollResults, RolledWeek, RuleChoice, RulesPanel,
+    ConflictAlert, FixButtons, PresetBar, QuickTags, RecipePickDialog, RollBar, RollErrorAlert,
+    RollFailure, RollHero, RollResults, RolledWeek, RuleChoice, RulesPanel,
 };
 use crate::features::roll::fix::Fix;
 use crate::features::roll::hooks::use_fit_count::use_fit_count;
 use crate::features::roll::hooks::use_roll::{keep_roll, preview_roll, reroll_preview};
 use crate::features::roll::settings::{
-    band_label, EveryDinner, RollSettings, RuleTarget, DEFAULT_NUM_DAYS, MAX_ROLL_DAYS,
+    band_label, EveryDinner, RollSettings, RuleTarget, MAX_ROLL_DAYS,
 };
 use crate::features::tag::hooks::use_tag::use_get_tags;
 use crate::hooks::use_toast::use_toast;
@@ -35,6 +35,7 @@ struct Shown {
     settings: RollSettings,
     constraints: RollConstraints,
     recipe_ids: Vec<uuid::Uuid>,
+    previous: Vec<Vec<uuid::Uuid>>,
 }
 
 #[component]
@@ -42,14 +43,18 @@ pub fn Roll() -> Element {
     let proteins = use_get_proteins();
     let cuisines = use_get_cuisines();
     let ingredients = use_get_ingredients();
-    let tags = use_get_tags();
+    let mut tags = use_get_tags();
+    let tag_options = use_memo(move || {
+        let Some(Ok(mut list)) = tags() else {
+            return Vec::new();
+        };
+        list.sort_by_key(|tag| std::cmp::Reverse(tag.used_by.len()));
+        list.into_iter().map(|t| (t.tag.id, t.tag.name)).collect()
+    });
     let toast = use_toast();
     let navigator = use_navigator();
 
-    let mut settings = use_signal(|| RollSettings {
-        num_days: DEFAULT_NUM_DAYS.to_string(),
-        ..RollSettings::default()
-    });
+    let mut settings = use_signal(RollSettings::initial);
     // An empty seed means random.
     let mut seed = use_signal(String::new);
 
@@ -109,7 +114,8 @@ pub fn Roll() -> Element {
         )
     });
     let valid_days = (1..=MAX_ROLL_DAYS).contains(&days());
-    let can_roll = valid_days && conflicts.is_empty() && !too_few;
+    let invalid_seed = !seed().is_empty() && seed().parse::<i64>().is_err();
+    let can_roll = valid_days && !invalid_seed && conflicts.is_empty() && !too_few;
 
     let mut choices: Vec<RuleChoice> = DifficultyBand::ALL
         .into_iter()
@@ -155,21 +161,12 @@ pub fn Roll() -> Element {
             _ => None,
         },
     );
-    add_lookups(
-        RuleFamily::Tag,
-        match tags() {
-            Some(Ok(list)) => Some(list.into_iter().map(|t| (t.tag.id, t.tag.name)).collect()),
-            _ => None,
-        },
-    );
-    let still_loading =
-        proteins().is_none() || cuisines().is_none() || ingredients().is_none() || tags().is_none();
-    let load_error = (load_failed && !still_loading).then(|| {
-        "Some proteins, cuisines, ingredients or tags are missing from the list.".to_string()
-    });
+    let still_loading = proteins().is_none() || cuisines().is_none() || ingredients().is_none();
+    let load_error = (load_failed && !still_loading)
+        .then(|| "Some proteins, cuisines or ingredients are missing from the list.".to_string());
 
     let mut do_roll = move |_| {
-        if rolling() || keeping() {
+        if rolling() || keeping() || rerolling().is_some() || !can_roll {
             return;
         }
         let form = settings();
@@ -225,6 +222,7 @@ pub fn Roll() -> Element {
                         settings: form,
                         constraints,
                         recipe_ids,
+                        previous: vec![Vec::new(); days as usize],
                     }));
                 }
                 Err(e) => {
@@ -269,11 +267,13 @@ pub fn Roll() -> Element {
             let request = RerollPreviewRequest {
                 constraints: current.constraints.clone(),
                 recipe_ids: current.recipe_ids.clone(),
+                previous: current.previous[day].clone(),
                 day: day as u16,
             };
             match reroll_preview(request).await {
                 Ok(replaced) => {
                     let mut next = current;
+                    next.previous[day].push(next.recipe_ids[day]);
                     if let Some(slot) = next.week.meals.get_mut(day) {
                         *slot = replaced.meal;
                     }
@@ -324,7 +324,7 @@ pub fn Roll() -> Element {
         let Some(current) = shown() else {
             return;
         };
-        if keeping() {
+        if keeping() || current.settings != settings() {
             return;
         }
         keeping.set(true);
@@ -340,7 +340,7 @@ pub fn Roll() -> Element {
                 Ok(_) => {
                     toast.show(
                         Some("Kept".to_string()),
-                        "Week saved to Planned meals.".to_string(),
+                        "Week saved. Shopping list updated.".to_string(),
                         Tone::Green,
                     );
                     navigator.push(Route::PlannedMeals {});
@@ -357,11 +357,43 @@ pub fn Roll() -> Element {
 
     rsx! {
         div { class: "mr-page mr-roll",
+            div { class: "mr-roll__options",
             RollHero {
                 days: days,
                 on_days: move |n: u32| settings.write().num_days = n.to_string(),
                 spinning: rolling(),
                 PresetBar { settings }
+            }
+            if let Some(Err(_)) = tags() {
+                Alert { tone: Tone::Red, title: "Couldn’t load tags",
+                    Button { variant: ButtonVariant::Outline, onclick: move |_| tags.restart(), "Try again" }
+                }
+            }
+            QuickTags { settings, tags: tag_options() }
+            RulesPanel {
+                settings,
+                choices,
+                open: rules_open(),
+                ontoggle: move |open| rules_open.set(open),
+                load_error,
+            }
+            Collapsible {
+                title: "Advanced".to_string(),
+                summary: (if invalid_seed { "Check the seed" } else { "Roll seed" }).to_string(),
+                open: advanced_open(),
+                ontoggle: move |open| advanced_open.set(open),
+                div { class: "mr-roll__seed",
+                    Input {
+                        label: "Seed (optional)".to_string(),
+                        inputmode: "numeric".to_string(),
+                        signed: true,
+                        error: invalid_seed.then(|| "Enter a whole number that fits in a signed 64-bit seed or leave it blank.".to_string()),
+                        value: seed(),
+                        placeholder: "Random".to_string(),
+                        oninput: move |e: FormEvent| seed.set(e.value()),
+                    }
+                }
+                Text { "Use a past roll’s seed to repeat it with the same rules." }
             }
 
             if !conflicts.is_empty() {
@@ -392,16 +424,20 @@ pub fn Roll() -> Element {
             }
 
             RollBar {
+                days: days(),
                 rolling: rolling(),
-                disabled: !can_roll || keeping(),
+                disabled: !can_roll || keeping() || rerolling().is_some(),
                 on_roll: do_roll,
                 note: note_text,
                 note_warns: note_warns.unwrap_or(false),
+            }
             }
 
             if let Some(current) = shown() {
                 RollResults {
                     week: current.week,
+                    changed: current.settings != settings(),
+                    can_roll,
                     rerolling: rerolling(),
                     rolling: rolling(),
                     keeping: keeping(),
@@ -421,6 +457,7 @@ pub fn Roll() -> Element {
                     on_saved: move |_| {
                         adding.set(None);
                         fit.restart();
+                        tags.restart();
                     },
                 }
             }
@@ -433,32 +470,6 @@ pub fn Roll() -> Element {
                 }
             }
 
-            VStack { gap: 0.9,
-                RulesPanel {
-                    settings,
-                    choices,
-                    open: rules_open(),
-                    ontoggle: move |open| rules_open.set(open),
-                    load_error,
-                }
-                Collapsible {
-                    title: "Advanced".to_string(),
-                    open: advanced_open(),
-                    ontoggle: move |open| advanced_open.set(open),
-                    div { class: "mr-roll__seed",
-                        Input {
-                            label: "Seed".to_string(),
-                            kind: "number".to_string(),
-                            value: seed(),
-                            placeholder: "Random".to_string(),
-                            oninput: move |e: FormEvent| seed.set(e.value()),
-                        }
-                    }
-                    Text { small: true, muted: true,
-                        "Use a past roll's seed to get the same week again."
-                    }
-                }
-            }
         }
     }
 }

@@ -4,7 +4,7 @@ use domain::tag::{TagEntry, TagRef};
 use uuid::Uuid;
 
 /// One tag chosen for a recipe: an existing one (`id`) or a name to create on save.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct TagChoice {
     pub id: Option<Uuid>,
     pub name: String,
@@ -73,11 +73,7 @@ pub fn TagPicker(
         div { class: "mr-tagpicker",
             Combobox {
                 label: label.clone(),
-                placeholder: if can_create {
-                    "Add a tag, or type a new one and press Enter…".to_string()
-                } else {
-                    "Pick a tag…".to_string()
-                },
+                placeholder: if can_create { "Add a tag, or type a new one and press Enter…".to_string() } else { "Pick a tag…".to_string() },
                 options: available,
                 picker,
                 can_create,

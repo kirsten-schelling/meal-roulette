@@ -1,38 +1,28 @@
-//! A plan's shopping list: every ingredient its dinners need, summed across
-//! the recipes. Lines are ticked off as they are bought; ingredients the
-//! household already has can be slept for a few weeks, which keeps them
-//! listed but marked as not being added. `/shopping-list` shows the latest
-//! active plan's list; `/shopping-list/:plan_id` shows any plan's.
-
 use std::collections::HashMap;
 
 use crate::components::ui::{
-    ActionMenu, ActionMenuItem, Alert, Badge, Button, ButtonVariant, ConfirmDialog, Heading, Icon,
-    IconName, Size, Spinner, Text, Tone,
+    ActionMenu, ActionMenuItem, Alert, Badge, Button, ButtonVariant, Heading, Icon, IconName, Size,
+    Spinner, Text, Tone,
 };
-use crate::features::history::format::{dinner_count, plan_title};
-use crate::features::history::hooks::use_local_offset::use_local_offset;
 use crate::features::shopping_list::components::{
-    AddListItem, CategoryPicker, LineRow, ManageCategoriesDialog, SleepBar,
+    AddListItem, AddToShop, CategoryPicker, LineRow, ManageCategoriesDialog, SleepBar,
 };
 use crate::features::shopping_list::hooks::use_shopping_categories::use_shopping_categories;
 use crate::features::shopping_list::hooks::use_shopping_list::{
-    add_covered_item, add_list_line, clear_bought_items, generate_shopping_list,
-    remove_custom_item, set_item_purchased, set_line_category, sleep_ingredients,
-    use_get_shopping_list, wake_ingredient,
+    add_covered_item, clear_bought_items, remove_custom_item, set_item_purchased,
+    set_line_category, sleep_ingredients, use_get_shopping_list, wake_ingredient,
 };
 use crate::hooks::use_toast::use_toast;
 use crate::models::{date_label, error_message};
 use crate::router::Route;
 use dioxus::prelude::*;
 use domain::shopping_category::ShoppingCategory;
-use domain::shopping_list::ShoppingListForPlan;
-use domain::shopping_list_item::{NewListLine, ShoppingListLine};
-use time::UtcOffset;
+use domain::shopping_list::ShoppingListDetail;
+use domain::shopping_list_item::ShoppingListLine;
+
 use uuid::Uuid;
 
-type Loaded = Option<Result<Option<ShoppingListForPlan>, ServerFnError>>;
-
+type Loaded = Option<Result<ShoppingListDetail, ServerFnError>>;
 #[component]
 pub fn ShoppingList() -> Element {
     rsx! {
@@ -47,18 +37,12 @@ pub fn PlanShoppingList(plan_id: Uuid) -> Element {
     }
 }
 
-/// The lines the table shows, in table order. Empty until a list is loaded.
 fn lines(loaded: &Loaded) -> Vec<ShoppingListLine> {
     match loaded {
-        Some(Ok(Some(view))) => view
-            .list
-            .as_ref()
-            .map(|detail| detail.items.clone())
-            .unwrap_or_default(),
+        Some(Ok(view)) => view.items.clone(),
         _ => Vec::new(),
     }
 }
-
 /// The lines under each category in list order, then the uncategorised ones. A section
 /// is named only when some line has a category.
 fn sections(
@@ -83,31 +67,10 @@ fn sections(
     named
 }
 
-fn page_subtitle(view: Option<&ShoppingListForPlan>, offset: UtcOffset) -> String {
-    match view {
-        Some(view) => {
-            let plan = &view.plan;
-            let archived = if plan.archived_at.is_some() {
-                " This plan is archived."
-            } else {
-                ""
-            };
-            format!(
-                "For {}, {}.{archived}",
-                plan_title(plan.name.as_deref(), plan.created_at, offset),
-                dinner_count(plan.num_days)
-            )
-        }
-        None => "Everything you need to buy for the week's planned meals.".to_string(),
-    }
-}
-
 #[component]
-fn ShoppingListView(plan_id: ReadSignal<Option<Uuid>>) -> Element {
-    let mut data = use_get_shopping_list(plan_id);
-    let offset = use_local_offset();
+fn ShoppingListView(plan_id: Option<Uuid>) -> Element {
+    let mut data = use_get_shopping_list();
     let toast = use_toast();
-    let mut generating = use_signal(|| false);
     let mut selected = use_signal(Vec::<Uuid>::new);
     let mut basket_open = use_signal(|| false);
     let mut sleeping_open = use_signal(|| false);
@@ -119,10 +82,9 @@ fn ShoppingListView(plan_id: ReadSignal<Option<Uuid>>) -> Element {
     let mut waking = use_signal(|| None as Option<Uuid>);
     // Ticks made on this page, shown before the save lands so the box never
     // lags the click. A failed save drops its entry, which puts the box back.
+    let mut pending = use_signal(Vec::<Uuid>::new);
+    let mut recent = use_signal(|| None::<Uuid>);
     let mut ticks = use_signal(HashMap::<Uuid, bool>::new);
-    let mut adding = use_signal(|| false);
-    let mut add_open = use_signal(|| false);
-    let mut confirm_rebuild = use_signal(|| false);
     // The own-item line whose "Remove" is in flight.
     let mut removing = use_signal(|| None as Option<Uuid>);
     let mut clearing = use_signal(|| false);
@@ -132,20 +94,14 @@ fn ShoppingListView(plan_id: ReadSignal<Option<Uuid>>) -> Element {
     let mut managing_categories = use_signal(|| false);
 
     let loaded = data();
-    let view: Option<&ShoppingListForPlan> = match &loaded {
-        Some(Ok(Some(view))) => Some(view),
-        _ => None,
-    };
-    let shown_plan = view.map(|v| (v.plan.id, v.plan.household_id));
-    let list_id = view.and_then(|v| v.list.as_ref()).map(|d| d.list.id);
-    let has_list = view.is_some_and(|v| v.list.is_some());
-    let is_stale = view
-        .and_then(|v| v.list.as_ref())
-        .is_some_and(|detail| detail.is_stale);
+    let list = loaded
+        .as_ref()
+        .and_then(|d| d.as_ref().ok())
+        .map(|d| &d.list);
+    let list_id = list.map(|l| l.id);
+    let household = list.map(|l| l.household_id);
     let (covered, items): (Vec<ShoppingListLine>, Vec<ShoppingListLine>) =
         lines(&loaded).into_iter().partition(|line| line.is_covered);
-    let subtitle = page_subtitle(view, offset());
-
     let purchased = move |line: &ShoppingListLine| {
         ticks
             .read()
@@ -154,70 +110,29 @@ fn ShoppingListView(plan_id: ReadSignal<Option<Uuid>>) -> Element {
             .unwrap_or(line.is_purchased)
     };
 
-    let mut generate = move || {
-        let Some((plan_id, _)) = shown_plan else {
-            return;
-        };
-        if generating() {
+    let mut toggle_purchased = move |line_id: Uuid, now: bool| {
+        if pending.read().contains(&line_id) {
             return;
         }
-        generating.set(true);
-        spawn(async move {
-            match generate_shopping_list(plan_id).await {
-                Ok(_) => {
-                    data.restart();
-                    let (title, message) = if has_list {
-                        ("Rebuilt", "The list matches the plan again.")
-                    } else {
-                        ("Shopping list ready", "Every ingredient the week needs.")
-                    };
-                    toast.show(Some(title.to_string()), message.to_string(), Tone::Green);
-                }
-                Err(e) => toast.show(
-                    Some("Couldn't make the shopping list".to_string()),
-                    error_message(&e),
-                    Tone::Red,
-                ),
-            }
-            generating.set(false);
-        });
-    };
-
-    let mut toggle_purchased = move |line_id: Uuid, now: bool| {
+        pending.write().push(line_id);
         ticks.write().insert(line_id, now);
         if now {
             selected.write().retain(|id| *id != line_id);
         }
         spawn(async move {
-            if let Err(e) = set_item_purchased(line_id, now).await {
+            let result = set_item_purchased(line_id, now).await;
+            pending.write().retain(|id| *id != line_id);
+            if let Err(e) = result {
                 ticks.write().remove(&line_id);
                 toast.show(
                     Some("Couldn't save the tick".to_string()),
                     error_message(&e),
                     Tone::Red,
                 );
+            } else {
+                recent.set(now.then_some(line_id));
+                data.restart();
             }
-        });
-    };
-
-    let add_own_item = move |line: NewListLine| {
-        let Some(list_id) = list_id else {
-            return;
-        };
-        if adding() {
-            return;
-        }
-        adding.set(true);
-        spawn(async move {
-            match add_list_line(list_id, line).await {
-                Ok(_) => data.restart(),
-                Err(e) => toast.show(
-                    Some("Couldn't add it".to_string()),
-                    error_message(&e),
-                    Tone::Red,
-                ),
-            }
-            adding.set(false);
         });
     };
 
@@ -246,9 +161,10 @@ fn ShoppingListView(plan_id: ReadSignal<Option<Uuid>>) -> Element {
         let Some(list_id) = list_id else {
             return;
         };
-        if clearing() {
+        if clearing() || !pending.read().is_empty() {
             return;
         }
+        recent.set(None);
         clearing.set(true);
         spawn(async move {
             match clear_bought_items(list_id).await {
@@ -264,7 +180,7 @@ fn ShoppingListView(plan_id: ReadSignal<Option<Uuid>>) -> Element {
     };
 
     let mut add_back = move |line: ShoppingListLine| {
-        let Some((_, household_id)) = shown_plan else {
+        let Some(household_id) = household else {
             return;
         };
         let Some(ingredient_id) = line.ingredient_id else {
@@ -320,7 +236,7 @@ fn ShoppingListView(plan_id: ReadSignal<Option<Uuid>>) -> Element {
     };
 
     let sleep_selected = move |weeks: i32| {
-        let Some((_, household_id)) = shown_plan else {
+        let Some(household_id) = household else {
             return;
         };
         if sleeping() {
@@ -397,6 +313,7 @@ fn ShoppingListView(plan_id: ReadSignal<Option<Uuid>>) -> Element {
 
     let own_item_action = move |line: &ShoppingListLine| {
         let target = line.clone();
+        let id = line.id;
         let busy = removing().is_some();
         rsx! {
             ActionMenu { label: "More actions for {line.ingredient}",
@@ -407,11 +324,32 @@ fn ShoppingListView(plan_id: ReadSignal<Option<Uuid>>) -> Element {
                     },
                     "Category\u{2026}"
                 }
+                if line.ingredient_id.is_some() && !purchased(line) {
+                    ActionMenuItem {
+                        onclick: move |_| {
+                            let mut chosen = selected.write();
+                            if chosen.contains(&id) {
+                                chosen.retain(|i| *i != id);
+                            } else {
+                                chosen.push(id);
+                            }
+                        },
+                        if selected.read().contains(&id) {
+                            "Cancel sleep"
+                        } else {
+                            "Sleep for a while…"
+                        }
+                    }
+                }
                 ActionMenuItem {
                     danger: true,
                     disabled: busy,
                     onclick: move |_| remove_own_item(target.clone()),
-                    "Remove from list"
+                    if line.used_in.is_empty() {
+                        "Remove from list"
+                    } else {
+                        "Remove my extra request"
+                    }
                 }
             }
         }
@@ -452,39 +390,29 @@ fn ShoppingListView(plan_id: ReadSignal<Option<Uuid>>) -> Element {
             div { class: "mr-pagehead",
                 div { class: "mr-pagehead__titles",
                     Heading { level: 1, "Shopping List" }
-                    Text { muted: true, "{subtitle}" }
                 }
                 div { class: "mr-pagehead__actions",
-                    if let Some((plan_id, _)) = shown_plan {
-                        Link {
-                            to: Route::PlanDetail { id: plan_id },
-                            class: "mr-btn mr-btn--outline mr-btn--md",
-                            "Open plan"
-                        }
+                    if let Some(id) = plan_id {
+                        AddToShop { plan_id: id }
                     }
-                    if has_list {
-                        button {
-                            r#type: "button",
-                            class: "mr-btn mr-btn--outline mr-btn--md",
-                            aria_expanded: add_open(),
-                            onclick: move |_| add_open.set(!add_open()),
-                            "Add item"
-                        }
-                        Button {
-                            variant: ButtonVariant::Outline,
-                            onclick: move |_| managing_categories.set(true),
-                            "Categories"
-                        }
-                        Button {
-                            variant: ButtonVariant::Outline,
-                            loading: generating(),
-                            onclick: move |_| confirm_rebuild.set(true),
-                            "Rebuild from plan"
-                        }
+                    Button {
+                        variant: ButtonVariant::Outline,
+                        onclick: move |_| managing_categories.set(true),
+                        "Categories"
                     }
+                    Link { class: "mr-textlink", to: Route::PlannedMeals {}, "View week" }
                 }
             }
-
+            if let Some(id) = list_id {
+                AddListItem {
+                    list_id: id,
+                    on_added: move |line_id| {
+                        recent.set(None);
+                        ticks.write().remove(&line_id);
+                        data.restart();
+                    },
+                }
+            }
             match &loaded {
                 None => rsx! {
                     div { class: "mr-tablepanel mr-tablestate", Spinner {} }
@@ -492,108 +420,75 @@ fn ShoppingListView(plan_id: ReadSignal<Option<Uuid>>) -> Element {
                 Some(Err(e)) => rsx! {
                     Alert { tone: Tone::Red, title: "Couldn't load the shopping list", "{error_message(e)}" }
                 },
-                Some(Ok(None)) => rsx! {
-                    div { class: "mr-empty",
-                        div { class: "mr-empty__icon", aria_hidden: "true",
-                            Icon { name: IconName::Dice }
-                        }
-                        Heading { level: 3, "No week to shop for" }
-                        Text { muted: true, "Roll a week first, then make its shopping list here." }
-                        Link { to: Route::Roll {}, class: "mr-btn mr-btn--solid mr-btn--lg", "Roll a week" }
-                    }
-                },
-                Some(Ok(Some(_))) if !has_list => rsx! {
-                    div { class: "mr-empty",
-                        div { class: "mr-empty__icon",
-                            Icon { name: IconName::Checklist }
-                        }
-                        Heading { level: 3, "No shopping list yet" }
-                        Text { muted: true,
-                            "Make one from this week's dinners: each ingredient is summed across the recipes that use it."
-                        }
-                        Button {
-                            variant: ButtonVariant::Solid,
-                            size: Size::Lg,
-                            loading: generating(),
-                            onclick: move |_| generate(),
-                            "Make shopping list"
-                        }
-                    }
-                },
-                Some(Ok(Some(_))) => rsx! {
-                    if is_stale {
-                        div { class: "mr-stale",
-                            Alert {
-                                tone: Tone::Amber,
-                                title: "The plan changed after this list was made",
-                                div { class: "mr-stale__body",
-                                    span { "Rebuild to match the current dinners. Ticked items stay ticked." }
-                                    Button {
-                                        variant: ButtonVariant::Outline,
-                                        size: Size::Sm,
-                                        loading: generating(),
-                                        onclick: move |_| confirm_rebuild.set(true),
-                                        "Rebuild from plan"
-                                    }
-                                }
-                            }
-                        }
-                    }
+                Some(Ok(_)) => rsx! {
                     p { class: "mr-listsummary", role: "status", aria_live: "polite",
                         "{to_buy} to buy, {purchased_count} purchased, {sleeping_count} sleeping"
                     }
-                    if add_open() {
-                        AddListItem { busy: adding(), on_add: add_own_item }
+                    if let Some(id) = recent() {
+                        if let Some(line) = items.iter().find(|l| l.id == id && purchased(l)) {
+                            Button {
+                                variant: ButtonVariant::Ghost,
+                                onclick: move |_| toggle_purchased(id, false),
+                                "Undo purchase of {line.ingredient}"
+                            }
+                        }
                     }
                     for (label, section) in to_buy_sections {
                         if let Some(label) = label {
                             h2 { class: "mr-linesection", "{label}" }
                         }
                         ul { class: "mr-linelist",
-                        for line in section.iter() {
-                            LineRow {
-                                key: "{line.id}",
-                                line: line.clone(),
-                                checked: false,
-                                selected: selected().contains(&line.id),
-                                on_tick: tick(line),
-                                if line.added_by_hand {
-                                    {own_item_action(line)}
-                                } else {
-                                    ActionMenu { label: "More actions for {line.ingredient}",
-                                        ActionMenuItem {
-                                            onclick: {
-                                                let target = line.clone();
-                                                move |_| categorising.set(Some(target.clone()))
-                                            },
-                                            "Category\u{2026}"
-                                        }
-                                        ActionMenuItem {
-                                            onclick: {
-                                                let id = line.id;
-                                                move |_| toggle_sleep_pick(id)
-                                            },
-                                            if selected().contains(&line.id) {
-                                                "Don't sleep"
-                                            } else {
-                                                "Sleep for a while\u{2026}"
+                            for line in section.iter() {
+                                LineRow {
+                                    key: "{line.id}",
+                                    line: line.clone(),
+                                    checked: false,
+                                    selected: selected().contains(&line.id),
+                                    on_tick: tick(line),
+                                    if line.added_by_hand {
+                                        {own_item_action(line)}
+                                    }
+                                    }
+                                        ActionMenu { label: "More actions for {line.ingredient}",
+                                            ActionMenuItem {
+                                                onclick: {
+                                                    let target = line.clone();
+                                                    move |_| categorising.set(Some(target.clone()))
+                                                },
+                                                "Category\u{2026}"
+                                            }
+                                            ActionMenuItem {
+                                                onclick: {
+                                                    let id = line.id;
+                                                    move |_| toggle_sleep_pick(id)
+                                                },
+                                                if selected().contains(&line.id) {
+                                                    "Don't sleep"
+                                                } else {
+                                                    "Sleep for a while\u{2026}"
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                        }
                     }
                     if items.is_empty() && covered.is_empty() {
-                        Text { muted: true, "None of this week's recipes list any ingredients yet." }
-                    } else if all_bought {
-                        div { class: "mr-empty mr-empty--inline", role: "status", aria_live: "polite",
-                            div { class: "mr-empty__icon", aria_hidden: "true", Icon { name: IconName::Check } }
-                            Heading { level: 3, "Everything's in the basket" }
-                            Text { muted: true,
-                                "All {purchased_count} items are bought. Clear them to start the next shop."
+                        Text { muted: true,
+                            "Your shopping list is empty. Add an item above or choose dinners from your week."
+                        }
+                    }
+                    if !covered.is_empty() {
+                        div {
+                            class: "mr-empty mr-empty--inline",
+                            role: "status",
+                            aria_live: "polite",
+                            div { class: "mr-empty__icon", aria_hidden: "true",
+                                Icon { name: IconName::Check }
                             }
+                            Heading { level: 3, "Everything's in the basket" }
+                            Text { muted: true, "All {purchased_count} items are bought. Clear them to start the next shop." }
                         }
                     } else if to_buy == 0 {
                         Text { muted: true, "Nothing left to buy." }
@@ -607,7 +502,11 @@ fn ShoppingListView(plan_id: ReadSignal<Option<Uuid>>) -> Element {
                                     aria_expanded: "{basket_open()}",
                                     onclick: move |_| basket_open.set(!basket_open()),
                                     span { class: "mr-linegroup__chev", aria_hidden: "true",
-                                        if basket_open() { "\u{25be}" } else { "\u{25b8}" }
+                                        if basket_open() {
+                                            "\u{25be}"
+                                        } else {
+                                            "\u{25b8}"
+                                        }
                                     }
                                     "In basket ({purchased_count})"
                                 }
@@ -615,6 +514,7 @@ fn ShoppingListView(plan_id: ReadSignal<Option<Uuid>>) -> Element {
                                     variant: ButtonVariant::Outline,
                                     size: Size::Sm,
                                     loading: clearing(),
+                                    disabled: !pending.read().is_empty(),
                                     onclick: clear_bought,
                                     "Clear bought"
                                 }
@@ -645,7 +545,11 @@ fn ShoppingListView(plan_id: ReadSignal<Option<Uuid>>) -> Element {
                                     aria_expanded: "{covered_open()}",
                                     onclick: move |_| covered_open.set(!covered_open()),
                                     span { class: "mr-linegroup__chev", aria_hidden: "true",
-                                        if covered_open() { "\u{25be}" } else { "\u{25b8}" }
+                                        if covered_open() {
+                                            "\u{25be}"
+                                        } else {
+                                            "\u{25b8}"
+                                        }
                                     }
                                     "Covered by pantry ({covered.len()})"
                                 }
@@ -684,7 +588,11 @@ fn ShoppingListView(plan_id: ReadSignal<Option<Uuid>>) -> Element {
                                     aria_expanded: "{sleeping_open()}",
                                     onclick: move |_| sleeping_open.set(!sleeping_open()),
                                     span { class: "mr-linegroup__chev", aria_hidden: "true",
-                                        if sleeping_open() { "\u{25be}" } else { "\u{25b8}" }
+                                        if sleeping_open() {
+                                            "\u{25be}"
+                                        } else {
+                                            "\u{25b8}"
+                                        }
                                     }
                                     "Sleeping ({sleeping_count})"
                                 }
@@ -718,26 +626,6 @@ fn ShoppingListView(plan_id: ReadSignal<Option<Uuid>>) -> Element {
                         }
                     }
                 },
-            }
-
-            if confirm_rebuild() {
-                ConfirmDialog {
-                    title: "Rebuild from plan?",
-                    confirm_label: "Rebuild",
-                    on_confirm: move |_| {
-                        confirm_rebuild.set(false);
-                        generate();
-                    },
-                    on_cancel: move |_| confirm_rebuild.set(false),
-                    p { class: "mr-confirm__line",
-                        strong { "Keeps: " }
-                        "items you added yourself, ticks on ingredients still in the plan, and sleeping ingredients."
-                    }
-                    p { class: "mr-confirm__line",
-                        strong { "Changes: " }
-                        "amounts are recalculated from this week's dinners, and ingredients no longer in the plan are removed."
-                    }
-                }
             }
 
             if let Some(line) = categorising() {

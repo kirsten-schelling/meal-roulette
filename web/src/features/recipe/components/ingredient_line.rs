@@ -10,7 +10,7 @@ use domain::ingredient::IngredientEntry;
 use domain::recipe_import::{ImportedLine, MatchSuggestion};
 
 /// One chosen ingredient in the dialog's in-memory list.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RecipeLine {
     pub id: usize,
     pub name: String,
@@ -24,8 +24,10 @@ pub struct RecipeLine {
 
 /// What an imported line can still be switched to: the page's wording, the library ingredient
 /// it looks like, and the line each choice gives.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ImportChoice {
+    #[serde(default)]
+    pub original: String,
     pub phrase: String,
     pub suggestion: Option<MatchSuggestion>,
     pub as_new: ImportedLine,
@@ -68,7 +70,7 @@ pub fn IngredientLine(
                     div { class: "mr-qty",
                         Input {
                             label: qty_label(&line.unit),
-                            kind: "number".to_string(),
+                            inputmode: "decimal".to_string(),
                             value: draft_qty(),
                             oninput: move |e: FormEvent| draft_qty.set(e.value()),
                             error: parse_qty(&draft_qty()).err(),
@@ -113,12 +115,17 @@ pub fn IngredientLine(
             }
         }
     } else {
-        let amount = amount_label(parse_qty(&line.qty).ok().flatten(), &line.unit);
-        let meta = if line.note.trim().is_empty() {
-            amount
-        } else {
-            format!("{amount} · {}", line.note)
-        };
+        let amount = parse_qty(&line.qty)
+            .ok()
+            .flatten()
+            .map(|q| amount_label(Some(q), &line.unit));
+        let meta = amount
+            .iter()
+            .chain([&line.note])
+            .filter(|v| !v.trim().is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" · ");
         let e_qty = line.qty.clone();
         let e_note = line.note.clone();
         let e_opt = line.optional;

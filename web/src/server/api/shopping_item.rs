@@ -50,3 +50,13 @@ pub async fn delete_shopping_item(id: Uuid) -> Result<ShoppingItem, ServerFnErro
         .await
         .map_err(server_fn_error)
 }
+#[server]
+pub async fn promote_shopping_item(
+    id: Uuid,
+    existing: Option<Uuid>,
+) -> Result<domain::ingredient::Ingredient, ServerFnError> {
+    use crate::server::{app_state, server_fn_error};
+    api::features::shopping_item::repository::promote(&app_state()?.db, id, existing)
+        .await
+        .map_err(server_fn_error)
+}

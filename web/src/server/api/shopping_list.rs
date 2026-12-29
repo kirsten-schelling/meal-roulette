@@ -1,55 +1,47 @@
 use dioxus::prelude::*;
-use domain::shopping_list::{ShoppingList, ShoppingListForPlan};
+use domain::shopping_list::{BuyAgain, ShopChoice, ShoppingListDetail};
 use domain::shopping_list_item::{NewListLine, ShoppingListItem};
 use domain::slept_ingredient::SleptIngredient;
 use uuid::Uuid;
 
 #[server]
-pub async fn get_latest_shopping_list() -> Result<Option<ShoppingListForPlan>, ServerFnError> {
+pub async fn current_shop() -> Result<ShoppingListDetail, ServerFnError> {
     use crate::server::{app_state, server_fn_error};
-    use api::features::shopping_list::repository;
-
-    let state = app_state()?;
-    repository::for_latest_plan(&state.db)
+    api::features::shopping_list::current::load(&app_state()?.db)
         .await
         .map_err(server_fn_error)
 }
 
 #[server]
-pub async fn get_shopping_list(plan_id: Uuid) -> Result<ShoppingListForPlan, ServerFnError> {
+pub async fn buy_again() -> Result<Vec<BuyAgain>, ServerFnError> {
     use crate::server::{app_state, server_fn_error};
-    use api::features::shopping_list::repository;
-
-    let state = app_state()?;
-    repository::for_plan(&state.db, plan_id)
+    api::features::shopping_list::current::suggestions(&app_state()?.db)
         .await
         .map_err(server_fn_error)
 }
 
-/// Build the plan's list, or rebuild the one it has.
 #[server]
-pub async fn generate_shopping_list(plan_id: Uuid) -> Result<ShoppingList, ServerFnError> {
+pub async fn shop_preview(
+    plan: Option<Uuid>,
+    recipe: Option<Uuid>,
+) -> Result<Vec<ShopChoice>, ServerFnError> {
     use crate::server::{app_state, server_fn_error};
-    use api::features::shopping_list::repository;
-
-    let state = app_state()?;
-    repository::generate_for_plan(&state.db, plan_id)
+    api::features::shopping_list::current::preview(&app_state()?.db, plan, recipe)
         .await
         .map_err(server_fn_error)
 }
 
-/// The plan's list, built only if the plan has none yet.
 #[server]
-pub async fn ensure_shopping_list(plan_id: Uuid) -> Result<ShoppingList, ServerFnError> {
+pub async fn include_in_shop(
+    plan: Option<Uuid>,
+    recipe: Option<Uuid>,
+    ids: Vec<Uuid>,
+) -> Result<(), ServerFnError> {
     use crate::server::{app_state, server_fn_error};
-    use api::features::shopping_list::repository;
-
-    let state = app_state()?;
-    repository::ensure_for_plan(&state.db, plan_id)
+    api::features::shopping_list::current::include(&app_state()?.db, plan, recipe, ids)
         .await
         .map_err(server_fn_error)
 }
-
 #[server]
 pub async fn set_item_purchased(
     id: Uuid,

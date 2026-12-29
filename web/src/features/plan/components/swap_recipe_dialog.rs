@@ -62,7 +62,9 @@ fn recipe_meta(
     if let Some(name) = recipe.main_protein_id.and_then(|id| proteins.get(&id)) {
         parts.push(name.clone());
     }
-    parts.push(format!("{} min", recipe.time_mins));
+    if recipe.time_mins > 0 {
+        parts.push(format!("{} min", recipe.time_mins));
+    }
     parts.push(format!("{} servings", recipe.servings));
     parts.join(" · ")
 }
@@ -108,7 +110,7 @@ pub fn SwapRecipeDialog(
                     && wanted_cuisine.is_none_or(|id| r.cuisine_id == Some(id))
                     && wanted_protein.is_none_or(|id| r.main_protein_id == Some(id))
                     && wanted_difficulty.is_none_or(|d| r.difficulty == d)
-                    && time_limit.is_none_or(|t| r.time_mins <= t)
+                    && time_limit.is_none_or(|t| (1..=t).contains(&r.time_mins))
             })
             .collect(),
         _ => Vec::new(),
@@ -172,7 +174,7 @@ pub fn SwapRecipeDialog(
                     }
                     Input {
                         label: "Max time (mins)".to_string(),
-                        kind: "number".to_string(),
+                        inputmode: "numeric".to_string(),
                         value: max_time(),
                         placeholder: "Any".to_string(),
                         oninput: move |e: FormEvent| max_time.set(e.value()),

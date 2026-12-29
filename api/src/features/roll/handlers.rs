@@ -27,7 +27,7 @@ pub async fn reroll(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<PlannedMealDetail>, AppError> {
-    let meal = service::reroll(&state.db, id).await?;
+    let meal = service::reroll(&state.db, id, &[]).await?;
     Ok(Json(meal))
 }
 

@@ -30,12 +30,11 @@ enum Step {
     CapDifficulty(DifficultyBand),
 }
 
-const COUNT_KINDS: [RuleFamily; 5] = [
+const COUNT_KINDS: [RuleFamily; 4] = [
     RuleFamily::Protein,
     RuleFamily::Cuisine,
     RuleFamily::Difficulty,
     RuleFamily::Ingredient,
-    RuleFamily::Tag,
 ];
 
 /// "Add rule": pick a type, then its value, then how many dinners.

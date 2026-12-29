@@ -6,6 +6,7 @@ use dioxus::prelude::*;
 #[component]
 pub fn DifficultyBadge(difficulty: i16) -> Element {
     let tone = match difficulty {
+        0 => return rsx! {},
         1 | 2 => Tone::Green,
         3 => Tone::Amber,
         _ => Tone::Red,

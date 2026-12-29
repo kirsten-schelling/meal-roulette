@@ -234,6 +234,28 @@ fn take_parentheses(text: &str) -> (String, Vec<String>) {
     (collapse_whitespace(&kept), notes)
 }
 
+pub fn equivalent_amount(raw: &str) -> Option<(Decimal, String)> {
+    let (before, rest) = raw.split_once('(')?;
+    let (amount, _) = rest.split_once(')')?;
+    let original = split_attached_unit(before);
+    let original: Vec<_> = original.iter().map(String::as_str).collect();
+    let (_, used, _) = leading_quantity(&original)?;
+    if original.len() != used + 1
+        || !matches!(
+            canonical_unit(original[used]).as_str(),
+            "tsp" | "tbsp" | "cup" | "oz" | "lb" | "g" | "kg" | "ml" | "l"
+        )
+    {
+        return None;
+    }
+    let tokens = split_attached_unit(amount);
+    let tokens: Vec<_> = tokens.iter().map(String::as_str).collect();
+    let (qty, used, range) = leading_quantity(&tokens)?;
+    let unit = known_unit(&tokens.get(used)?.to_lowercase())?;
+    (tokens.len() == used + 1 && range.is_none() && qty > Decimal::ZERO)
+        .then(|| (qty, unit.to_owned()))
+}
+
 pub fn parse_line(raw: &str) -> ParsedLine {
     let text = collapse_whitespace(&decode_entities(raw));
     let (without_parens, mut notes) = take_parentheses(&text);

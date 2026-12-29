@@ -1,3 +1,4 @@
+use crate::components::ui::{field::use_control_id, input::filter_number};
 use dioxus::prelude::*;
 
 /// A whole-number field with − and + buttons. The typed text is kept as is
@@ -13,6 +14,7 @@ pub fn NumberStepper(
     #[props(default = 0)] min: u32,
     #[props(default = 99)] max: u32,
 ) -> Element {
+    let id = use_control_id();
     let mut text = use_signal(|| value().to_string());
     use_effect(move || text.set(value().to_string()));
 
@@ -40,7 +42,9 @@ pub fn NumberStepper(
                 "−"
             }
             input {
+                id: "{id}",
                 class: "mr-stepper__input",
+                onmounted: move |_| filter_number(&id),
                 r#type: "text",
                 inputmode: "numeric",
                 role: "spinbutton",

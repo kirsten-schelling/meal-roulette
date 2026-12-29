@@ -1,6 +1,6 @@
 use super::fetch::fetch_html;
 use super::jsonld::{parse_recipe, ParsedRecipe};
-use super::line::{canonical_unit, parse_line, ParsedLine};
+use super::line::{canonical_unit, equivalent_amount, parse_line, ParsedLine};
 use super::matching::{
     capitalise_first, clean_phrase, convert_amount, find_match, phrase_key, Amount, CONFIDENT,
 };
@@ -21,6 +21,35 @@ pub async fn import_from_url(pool: &PgPool, raw_url: &str) -> Result<RecipeImpor
                 .to_string(),
         )
     })?;
+    resolve_lines(pool, parsed, url.to_string()).await
+}
+
+pub async fn import_lines(
+    pool: &PgPool,
+    text: String,
+) -> Result<Vec<ImportedIngredient>, AppError> {
+    let ingredient_lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let parsed = ParsedRecipe {
+        title: String::new(),
+        time_mins: None,
+        servings: None,
+        ingredient_lines,
+    };
+    Ok(resolve_lines(pool, parsed, String::new())
+        .await?
+        .ingredients)
+}
+
+async fn resolve_lines(
+    pool: &PgPool,
+    parsed: ParsedRecipe,
+    source: String,
+) -> Result<RecipeImport, AppError> {
     let ingredients = ingredient::repository::list(pool).await?;
     let units: Vec<Unit> = unit::repository::list(pool)
         .await?
@@ -28,13 +57,7 @@ pub async fn import_from_url(pool: &PgPool, raw_url: &str) -> Result<RecipeImpor
         .map(|u| u.unit)
         .collect();
     let aliases = ingredient_alias::repository::map(pool).await?;
-    Ok(build_import(
-        parsed,
-        url.to_string(),
-        &ingredients,
-        &units,
-        &aliases,
-    ))
+    Ok(build_import(parsed, source, &ingredients, &units, &aliases))
 }
 
 /// Turns a parsed page into dialog entries. Each line is resolved against the library and as a
@@ -72,6 +95,7 @@ pub fn build_import(
             _ => phrase_key(&phrase),
         };
         let imported = ImportedIngredient {
+            original: text.clone(),
             as_new: new_line(&phrase, &line, units),
             phrase,
             suggestion,
@@ -116,7 +140,16 @@ fn saved_line(saved: &Ingredient, line: &ParsedLine, text: &str) -> ImportedLine
     let (qty, note) = match convert_amount(line.qty, line.unit.as_deref(), &saved.unit) {
         Amount::Keep(qty) => (qty, line.note.clone()),
         Amount::Converted(qty) => (Some(qty), line.note.clone()),
-        Amount::Unrelated => (None, Some(text.to_string())),
+        Amount::Unrelated => {
+            let alternate = equivalent_amount(text).and_then(|(qty, unit)| {
+                match convert_amount(Some(qty), Some(&unit), &saved.unit) {
+                    Amount::Keep(qty) => qty,
+                    Amount::Converted(qty) => Some(qty),
+                    Amount::Unrelated => None,
+                }
+            });
+            (alternate, Some(text.to_string()))
+        }
     };
     ImportedLine {
         name: saved.name.clone(),
@@ -218,6 +251,27 @@ mod tests {
 
     fn dec(n: &str) -> Option<Decimal> {
         Some(n.parse().unwrap())
+    }
+
+    #[test]
+    fn matches_a_second_measure_without_guessing_a_density_or_package_size() {
+        let grams = saved_unit("g");
+        let saved = saved_ingredient_row("Tomato paste", &grams);
+        for (text, expected) in [
+            ("2 teaspoons (10g) tomato paste", dec("10")),
+            ("2 teaspoons (10 ml) tomato paste", None),
+            ("2 tins (100g) tomato paste", None),
+        ] {
+            let result = import(
+                &[text],
+                std::slice::from_ref(&saved),
+                std::slice::from_ref(&grams),
+            );
+            let line = chosen(&result.ingredients[0]);
+            assert_eq!(line.ingredient, IngredientEntry::Existing(saved.id));
+            assert_eq!(line.qty, expected);
+            assert_eq!(line.note.as_deref(), Some(text));
+        }
     }
 
     #[test]

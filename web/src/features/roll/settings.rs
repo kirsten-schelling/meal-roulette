@@ -157,6 +157,13 @@ pub struct Conflict {
 }
 
 impl RollSettings {
+    pub fn initial() -> Self {
+        Self {
+            num_days: DEFAULT_NUM_DAYS.to_string(),
+            ..Self::default()
+        }
+    }
+
     /// Reads a saved preset's JSON, keeping every field that parses and
     /// dropping the ones that do not. Returns the settings and the names of the
     /// dropped fields; the error text when nothing can be read at all.

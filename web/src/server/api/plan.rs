@@ -59,12 +59,15 @@ pub async fn delete_plan(id: Uuid) -> Result<MealPlan, ServerFnError> {
 }
 
 #[server]
-pub async fn reroll_planned_meal(id: Uuid) -> Result<PlannedMealDetail, ServerFnError> {
+pub async fn reroll_planned_meal(
+    id: Uuid,
+    previous: Vec<Uuid>,
+) -> Result<PlannedMealDetail, ServerFnError> {
     use crate::server::{app_state, server_fn_error};
     use api::features::roll::service;
 
     let state = app_state()?;
-    service::reroll(&state.db, id)
+    service::reroll(&state.db, id, &previous)
         .await
         .map_err(server_fn_error)
 }

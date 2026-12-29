@@ -3,17 +3,22 @@ use crate::components::ui::{
     Alert, Badge, Button, ButtonVariant, CellAlign, Column, ConfirmDialog, DataTable, FilterField,
     Heading, Icon, IconButton, IconName, SearchBar, Size, Spinner, Text, Tone,
 };
+use crate::features::recipe::components::add_recipe_dialog::SavedIdea;
 use crate::features::recipe::components::{
     AddRecipeDialog, BulkRecipeDialog, RecipeCard, ViewToggle,
 };
 use crate::features::recipe::filter::{
     matching, CUISINE, DIFFICULTY, HEALTHINESS, MAX_TIME, PROTEIN, SERVINGS, TAG,
 };
-use crate::features::recipe::hooks::use_recipe::{delete_recipe, use_get_recipe_overviews};
+use crate::features::recipe::hooks::use_recipe::{
+    delete_recipe, delete_recipe_draft, use_get_recipe_drafts, use_get_recipe_overviews,
+};
 use crate::features::recipe::hooks::use_recipe_view::{use_recipe_view, RecipeView};
 use crate::features::recipe::selection::{ids_at, rows_of, ticked};
 use crate::features::roll::settings::DEFAULT_NUM_DAYS;
 use crate::hooks::use_toast::use_toast;
+use crate::hooks::use_today::use_today;
+use crate::models::date_label;
 use crate::models::error_message;
 use crate::router::Route;
 use dioxus::prelude::*;
@@ -58,8 +63,20 @@ fn muted_or(value: &Option<String>) -> Element {
 pub fn Recipes() -> Element {
     let mut recipes = use_get_recipe_overviews();
     let mut adding = use_signal(|| false);
-    let mut query = use_signal(String::new);
-    let mut chips = use_signal(Vec::<String>::new);
+    static QUERY: GlobalSignal<String> = Signal::global(String::new);
+    static CHIPS: GlobalSignal<Vec<String>> = Signal::global(Vec::new);
+    static QUICK: GlobalSignal<bool> = Signal::global(|| false);
+    static OVERDUE: GlobalSignal<bool> = Signal::global(|| false);
+    let mut query = QUERY.resolve();
+    let mut chips = CHIPS.resolve();
+    let mut quick = QUICK.resolve();
+    let mut overdue = OVERDUE.resolve();
+    let today = use_today();
+    let mut suggestions = use_signal(|| None::<usize>);
+    let mut drafts = use_get_recipe_drafts();
+    let mut resuming = use_signal(|| None::<SavedIdea>);
+    let mut discarding = use_signal(|| None::<SavedIdea>);
+    let mut removing = use_signal(|| false);
     // Ticked recipes by id, shared by the table and the cards.
     let mut selection = use_signal(HashSet::<Uuid>::new);
     let mut selecting = use_signal(|| false);
@@ -75,7 +92,20 @@ pub fn Recipes() -> Element {
 
     // The rows actually on screen; selection indexes and row clicks refer to these.
     let visible = use_memo(move || match &*recipes.read() {
-        Some(Ok(list)) => matching(list, &query(), &chips()),
+        Some(Ok(list)) => {
+            let mut matches = matching(list, &query(), &chips());
+            if quick() {
+                matches.retain(|row| (1..30).contains(&row.recipe.time_mins));
+            }
+            if overdue() {
+                matches.retain(|row| {
+                    row.last_cooked.is_none_or(|date| {
+                        today().is_some_and(|now| (now - date).whole_days() >= 28)
+                    })
+                });
+            }
+            matches
+        }
         _ => Vec::new(),
     });
 
@@ -173,7 +203,7 @@ pub fn Recipes() -> Element {
         }),
         Column::new(
             "Time",
-            |r: &RecipeOverview| rsx! { "{r.recipe.time_mins} min" },
+            |r: &RecipeOverview| rsx! { if r.recipe.time_mins > 0 { "{r.recipe.time_mins} min" } },
         )
         .align(CellAlign::End),
         Column::new(
@@ -198,7 +228,7 @@ pub fn Recipes() -> Element {
         .interactive(),
     ];
 
-    let filtering = !query().trim().is_empty() || !chips().is_empty();
+    let filtering = quick() || overdue() || !query().trim().is_empty() || !chips().is_empty();
     let empty = "No recipes yet. Add your first one.";
     let total = match &*recipes.read() {
         Some(Ok(list)) => list.len(),
@@ -211,16 +241,46 @@ pub fn Recipes() -> Element {
             parts.push(format!("“{}”", query().trim()));
         }
         parts.extend(chips());
+        if quick() {
+            parts.push("Under 30 min".to_string());
+        }
+        if overdue() {
+            parts.push("Not cooked in 4 weeks".to_string());
+        }
         parts.join(", ")
     };
 
+    let mut ideas = Vec::new();
+    let mut draft_error = None;
+    match drafts() {
+        Some(Ok(rows)) => {
+            for row in rows {
+                match SavedIdea::try_from(row) {
+                    Ok(idea) => ideas.push(idea),
+                    Err(_) => draft_error = Some("A saved idea could not be read.".to_string()),
+                }
+            }
+        }
+        Some(Err(e)) => draft_error = Some(error_message(&e)),
+        None => {}
+    }
+    let mut picks = Vec::new();
+    if let Some(start) = suggestions() {
+        picks = visible();
+        picks.sort_by_key(|row| row.last_cooked);
+        if !picks.is_empty() {
+            let offset = start % picks.len();
+            picks.rotate_left(offset);
+            picks.truncate(3);
+        }
+    }
     rsx! {
         div { class: "mr-page",
             // ── Header: titles on the left, the add button on the right.
             div { class: "mr-pagehead",
                 div { class: "mr-pagehead__titles",
                     Heading { level: 1, "Recipes" }
-                    Text { muted: true, "Your recipe library: everything the roulette can pick from." }
+                    Text { muted: true, "{total} ready to roll" }
                 }
                 Button {
                     variant: ButtonVariant::Solid,
@@ -262,11 +322,77 @@ pub fn Recipes() -> Element {
                 }
             }
 
+            if let Some(msg) = draft_error {
+                Alert { tone: Tone::Red, title: "Couldn’t load saved ideas", "{msg}" }
+            }
+            if !ideas.is_empty() {
+                details { class: "mr-card mr-recipe-extra",
+                    summary { "Saved ideas ({ideas.len()})" }
+                    for idea in ideas {
+                        div { class: "mr-saved-idea", key: "{idea.key.0}",
+                            strong { "{idea.label}" }
+                            Button {
+                                size: Size::Sm,
+                                variant: ButtonVariant::Outline,
+                                onclick: {
+                                    let item = idea.clone();
+                                    move |_| {
+                                        resuming.set(Some(item.clone()));
+                                        adding.set(true);
+                                    }
+                                },
+                                "Resume"
+                            }
+                            IconButton {
+                                danger: true,
+                                label: format!("Delete idea {}", idea.label),
+                                onclick: move |_| discarding.set(Some(idea.clone())),
+                                Icon { name: IconName::X }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(idea) = discarding() {
+                ConfirmDialog {
+                    title: "Delete saved idea?".to_string(),
+                    confirm_label: "Delete idea".to_string(),
+                    danger: true,
+                    loading: removing(),
+                    on_cancel: move |_| discarding.set(None),
+                    on_confirm: move |_| {
+                        if removing() {
+                            return;
+                        }
+                        removing.set(true);
+                        spawn(async move {
+                            if let Err(e) = delete_recipe_draft(idea.key.0, idea.key.1).await {
+                                toast
+                                    .show(
+                                        Some("Couldn’t delete idea".to_string()),
+                                        error_message(&e),
+                                        Tone::Red,
+                                    );
+                            }
+                            removing.set(false);
+                            discarding.set(None);
+                            drafts.restart();
+                        });
+                    },
+                    Text { "{idea.label}" }
+                }
+            }
             if adding() {
                 AddRecipeDialog {
-                    on_close: move |_| adding.set(false),
+                    idea: resuming(),
+                    on_close: move |_| {
+                        adding.set(false);
+                        resuming.set(None);
+                    },
                     on_saved: move |_| {
                         recipes.restart();
+                        drafts.restart();
+                        resuming.set(None);
                         adding.set(false);
                     },
                 }
@@ -277,50 +403,130 @@ pub fn Recipes() -> Element {
             //    the page supplies the recipe-specific filter types and applies them.
             div { class: "mr-page__filters",
                 div { class: "mr-page__searchrow",
-                SearchBar {
-                    placeholder: "Search recipes…",
-                    filters: vec![
-                        FilterField::new(TAG, "e.g. Vegetarian"),
-                        FilterField::new(CUISINE, "e.g. Thai"),
-                        FilterField::new(PROTEIN, "e.g. Chicken"),
-                        FilterField::new(DIFFICULTY, "1–5, or a range like 2-4"),
-                        FilterField::new(MAX_TIME, "minutes"),
-                        FilterField::new(SERVINGS, "e.g. 4"),
-                        FilterField::new(HEALTHINESS, "1–5, or a range like 3-5"),
-                    ],
-                    onquery: move |q: String| query.set(q),
-                    onfilters: move |list: Vec<String>| chips.set(list),
-                    reset: search_reset(),
-                }
-                ViewToggle {
-                    view: view.get(),
-                    on_change: move |next: RecipeView| {
-                        if next == RecipeView::Cards && !selection.read().is_empty() {
-                            selecting.set(true);
-                        }
-                        view.set(next);
-                    },
-                }
-                if view.get() == RecipeView::Cards {
-                    Button {
-                        variant: ButtonVariant::Outline,
-                        size: Size::Sm,
-                        onclick: move |_| {
-                            if selecting() {
-                                selection.set(HashSet::new());
+                    SearchBar {
+                        placeholder: "Search by name or ingredient",
+                        initial_query: query(),
+                        initial_filters: chips(),
+                        filters: vec![
+                            FilterField::new(TAG, "e.g. Vegetarian"),
+                            FilterField::new(CUISINE, "e.g. Thai"),
+                            FilterField::new(PROTEIN, "e.g. Chicken"),
+                            FilterField::new(DIFFICULTY, "1–5, or a range like 2-4"),
+                            FilterField::new(MAX_TIME, "minutes"),
+                            FilterField::new(SERVINGS, "e.g. 4"),
+                            FilterField::new(HEALTHINESS, "1–5, or a range like 3-5"),
+                        ],
+                        onquery: move |q: String| query.set(q),
+                        onfilters: move |list: Vec<String>| chips.set(list),
+                        reset: search_reset(),
+                    }
+                    ViewToggle {
+                        view: view.get(),
+                        on_change: move |next: RecipeView| {
+                            if next == RecipeView::Cards && !selection.read().is_empty() {
+                                selecting.set(true);
                             }
-                            selecting.set(!selecting());
+                            view.set(next);
                         },
-                        if selecting() {
-                            "Done"
-                        } else {
-                            "Select"
+                    }
+                    if view.get() == RecipeView::Cards {
+                        Button {
+                            variant: ButtonVariant::Outline,
+                            size: Size::Sm,
+                            onclick: move |_| {
+                                if selecting() {
+                                    selection.set(HashSet::new());
+                                }
+                                selecting.set(!selecting());
+                            },
+                            if selecting() {
+                                "Done"
+                            } else {
+                                "Select"
+                            }
                         }
                     }
                 }
-                }
             }
 
+            div { class: "mr-recipe-quick",
+                Button {
+                    size: Size::Sm,
+                    variant: if quick() { ButtonVariant::Solid } else { ButtonVariant::Outline },
+                    onclick: move |_| quick.toggle(),
+                    if quick() {
+                        "✓ "
+                    }
+                    "Under 30 min"
+                }
+                Button {
+                    size: Size::Sm,
+                    disabled: today().is_none(),
+                    variant: if overdue() { ButtonVariant::Solid } else { ButtonVariant::Outline },
+                    onclick: move |_| overdue.toggle(),
+                    if overdue() {
+                        "✓ "
+                    }
+                    "Not cooked in 4 weeks"
+                }
+                if !visible.read().is_empty() {
+                    Button {
+                        size: Size::Sm,
+                        variant: ButtonVariant::Outline,
+                        onclick: move |_| suggestions.set(if suggestions().is_none() { Some(0) } else { None }),
+                        if suggestions().is_some() {
+                            "Hide ideas"
+                        } else {
+                            "Suggest dinner"
+                        }
+                    }
+                }
+                if !query().trim().is_empty() {
+                    form {
+                        method: "get",
+                        action: "https://www.google.com/search",
+                        target: "_blank",
+                        "rel": "noopener noreferrer",
+                        input {
+                            r#type: "hidden",
+                            name: "q",
+                            value: format!("{} recipes", query().trim()),
+                        }
+                        button {
+                            class: "mr-btn mr-btn--ghost mr-btn--sm",
+                            r#type: "submit",
+                            "Find recipes online ↗"
+                        }
+                    }
+                }
+            }
+            if !picks.is_empty() {
+                section { class: "mr-card mr-recipe-extra",
+                    Heading { level: 3, "Try something different" }
+                    for row in picks {
+                        Link {
+                            class: "mr-recipe-pick",
+                            to: Route::RecipePage {
+                                id: row.recipe.id,
+                            },
+                            strong { "{row.recipe.title}" }
+                            if let Some(date) = row.last_cooked {
+                                span { "Last cooked {date_label(date)}" }
+                            } else {
+                                span { "Never cooked" }
+                            }
+                        }
+                    }
+                    if visible.read().len() > 3 {
+                        Button {
+                            variant: ButtonVariant::Outline,
+                            size: Size::Sm,
+                            onclick: move |_| suggestions.set(Some(suggestions().unwrap_or_default() + 3)),
+                            "Show 3 more"
+                        }
+                    }
+                }
+            }
             if !editing.read().is_empty() {
                 BulkRecipeDialog {
                     recipes: editing(),
@@ -389,7 +595,9 @@ pub fn Recipes() -> Element {
                 },
                 Some(Ok(_)) if no_matches => rsx! {
                     div { class: "mr-empty", role: "status", aria_live: "polite",
-                        div { class: "mr-empty__icon", aria_hidden: "true", Icon { name: IconName::ChefHat } }
+                        div { class: "mr-empty__icon", aria_hidden: "true",
+                            Icon { name: IconName::ChefHat }
+                        }
                         Heading { level: 3, "No recipes match {filter_summary}" }
                         Text { muted: true, "Try a different search, or clear the filters to see everything." }
                         Button {
@@ -397,28 +605,32 @@ pub fn Recipes() -> Element {
                             onclick: move |_| {
                                 query.set(String::new());
                                 chips.set(Vec::new());
+                                quick.set(false);
+                                overdue.set(false);
                                 search_reset += 1;
                             },
                             "Clear filters"
                         }
                     }
                 },
-                Some(Ok(_)) if view.get() == RecipeView::Cards && !visible.read().is_empty() => rsx! {
-                    div { class: "mr-recipegrid", aria_live: "polite",
-                        for overview in visible() {
-                            RecipeCard {
-                                key: "{overview.recipe.id}",
-                                selecting: selecting(),
-                                selected: selection.read().contains(&overview.recipe.id),
-                                on_toggle: {
-                                    let id = overview.recipe.id;
-                                    move |_| toggle(id)
-                                },
-                                overview,
+                Some(Ok(_)) if view.get() == RecipeView::Cards && !visible.read().is_empty() => {
+                    rsx! {
+                        div { class: "mr-recipegrid", aria_live: "polite",
+                            for overview in visible() {
+                                RecipeCard {
+                                    key: "{overview.recipe.id}",
+                                    selecting: selecting(),
+                                    selected: selection.read().contains(&overview.recipe.id),
+                                    on_toggle: {
+                                        let id = overview.recipe.id;
+                                        move |_| toggle(id)
+                                    },
+                                    overview,
+                                }
                             }
                         }
                     }
-                },
+                }
                 Some(Ok(_)) => rsx! {
                     div { class: "mr-tablepanel", aria_live: "polite",
                         DataTable::<RecipeOverview> {

@@ -282,6 +282,7 @@ pub async fn delete(pool: &PgPool, id: Uuid) -> Result<ShoppingList, sqlx::Error
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::shopping_list::current;
     use crate::features::shopping_list_item::repository::{
         add, add_custom, clear_bought, lines, remove_custom, set_category, set_purchased,
     };
@@ -355,6 +356,176 @@ mod tests {
 
     fn names(lines: &[domain::shopping_list_item::ShoppingListLine]) -> Vec<&str> {
         lines.iter().map(|l| l.ingredient.as_str()).collect()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn current_shop_keeps_manual_items_and_only_adds_awake_required_ingredients_on_keep(
+        pool: PgPool,
+    ) {
+        let f = fixture(&pool).await;
+        let shop = current::load(&pool).await.unwrap();
+        let bags = add(&pool, shop.list.id, NewListLine::Item("Bin bags".into()))
+            .await
+            .unwrap();
+        sqlx::query_scalar!(
+            "WITH extras AS (
+                INSERT INTO ingredient (name, unit_id)
+                SELECT extra.name, unit.id FROM (VALUES ('Salt'), ('Chilli')) AS extra(name)
+                CROSS JOIN unit WHERE unit.name='g' RETURNING id, name
+             ), sleep AS (
+                INSERT INTO slept_ingredient (household_id, ingredient_id, sleep_until)
+                SELECT $1, id, current_date + 7 FROM extras WHERE name='Salt'
+             )
+             INSERT INTO recipe_ingredient (recipe_id, ingredient_id, qty, is_optional)
+             SELECT $2, id, 1, name='Chilli' FROM extras RETURNING id",
+            shop.list.household_id,
+            f.rice_recipe
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        crate::features::roll::service::keep_roll(
+            &pool,
+            domain::roll::KeepRollRequest {
+                household_id: Some(shop.list.household_id),
+                seed: None,
+                constraints: Default::default(),
+                recipe_ids: vec![f.rice_recipe],
+            },
+        )
+        .await
+        .unwrap();
+        let after = current::load(&pool).await.unwrap();
+        assert_eq!(after.list.id, shop.list.id);
+        assert_eq!(names(&after.items), ["Rice", "Bin bags"]);
+        assert_eq!(after.items[0].used_in, ["Rice bowl"]);
+        assert_eq!(after.items[1].id, bags.id);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn current_shop_previews_sleep_and_includes_selected_ingredients_once(pool: PgPool) {
+        let f = fixture(&pool).await;
+        let shop = current::load(&pool).await.unwrap();
+        assert!(shop.items.is_empty());
+        let recipe = Some(f.rice_recipe);
+        let plan = Some(f.plan_id);
+        let choices = current::preview(&pool, None, recipe).await.unwrap();
+        assert_eq!(choices.len(), 1);
+        let rice = choices[0].id;
+        sqlx::query_scalar!(
+            "INSERT INTO slept_ingredient(household_id, ingredient_id, sleep_until)
+                      VALUES ($1, $2, current_date + 7) RETURNING id",
+            shop.list.household_id,
+            rice
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let choices = current::preview(&pool, plan, None).await.unwrap();
+        assert_eq!(choices.len(), 2);
+        assert!(choices
+            .iter()
+            .any(|c| c.id == rice && c.asleep && !c.listed));
+        assert!(current::load(&pool).await.unwrap().items.is_empty());
+        for _ in 0..2 {
+            current::include(&pool, plan, None, vec![rice])
+                .await
+                .unwrap();
+        }
+        let after = current::load(&pool).await.unwrap();
+        assert_eq!(after.list.id, shop.list.id);
+        assert_eq!(names(&after.items), ["Rice"]);
+        assert_eq!(after.items[0].used_in, ["Rice bowl"]);
+        assert_eq!(after.items[0].qty, Some(100.into()));
+        assert!(after.items[0].sleep_until.is_none());
+        let choices = current::preview(&pool, None, recipe).await.unwrap();
+        assert!(choices[0].listed && choices[0].asleep);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn current_shop_retains_purchase_but_drops_meal_labels_on_manual_readd(pool: PgPool) {
+        let f = fixture(&pool).await;
+        let plan = Some(f.plan_id);
+        let rice = current::preview(&pool, None, Some(f.rice_recipe))
+            .await
+            .unwrap()[0]
+            .id;
+        current::include(&pool, plan, None, vec![rice])
+            .await
+            .unwrap();
+        let shop = current::load(&pool).await.unwrap();
+        let line = shop.items[0].id;
+        set_purchased(&pool, line, true).await.unwrap();
+        set_purchased(&pool, line, false).await.unwrap();
+        assert_eq!(
+            sqlx::query_scalar!(
+                r#"SELECT count(*) AS "count!" FROM purchase WHERE line_id=$1"#,
+                line
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+            0
+        );
+        set_purchased(&pool, line, true).await.unwrap();
+        set_purchased(&pool, line, true).await.unwrap();
+        assert_eq!(clear_bought(&pool, shop.list.id).await.unwrap(), 1);
+        assert!(current::load(&pool).await.unwrap().items.is_empty());
+        assert!(!current::preview(&pool, plan, None)
+            .await
+            .unwrap()
+            .iter()
+            .any(|c| c.id == rice));
+        current::include(&pool, plan, None, vec![rice])
+            .await
+            .unwrap();
+        assert!(current::load(&pool).await.unwrap().items.is_empty());
+        add(&pool, shop.list.id, NewListLine::Ingredient(rice))
+            .await
+            .unwrap();
+        let after = current::load(&pool).await.unwrap();
+        assert_eq!(names(&after.items), ["Rice"]);
+        assert!(!after.items[0].is_purchased);
+        assert!(after.items[0].used_in.is_empty());
+        assert!(after.items[0].qty.is_none());
+        assert_eq!(
+            sqlx::query_scalar!(
+                r#"SELECT count(*) AS "count!" FROM purchase WHERE line_id=$1"#,
+                line
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+            1
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn current_shop_reuses_case_insensitive_custom_items_after_purchase(pool: PgPool) {
+        let list = current::load(&pool).await.unwrap().list;
+        let first = add(&pool, list.id, NewListLine::Item("Bin bags".into()))
+            .await
+            .unwrap();
+        set_purchased(&pool, first.id, true).await.unwrap();
+        let again = add(&pool, list.id, NewListLine::Item("  BIN BAGS ".into()))
+            .await
+            .unwrap();
+        assert_eq!(again.id, first.id);
+        assert!(!again.is_purchased);
+        assert_eq!(
+            names(&current::load(&pool).await.unwrap().items),
+            ["Bin bags"]
+        );
+        assert_eq!(
+            sqlx::query_scalar!(
+                r#"SELECT count(*) AS "count!" FROM purchase WHERE line_id=$1"#,
+                first.id
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+            1
+        );
     }
 
     #[sqlx::test(migrations = "./migrations")]

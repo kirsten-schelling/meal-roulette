@@ -1,32 +1,18 @@
 use crate::components::ui::{Badge, Tone};
-use crate::models::{amount_label, measure_label};
+use crate::models::amount_label;
 use dioxus::prelude::*;
 use domain::shopping_list_item::ShoppingListLine;
 
-/// "2 x 500 g": whole packs of the ingredient's purchase size, as far as the amount
-/// and pack size are known.
-fn packs_label(line: &ShoppingListLine) -> String {
-    match (line.packs, line.purchase_size) {
-        (Some(packs), Some(size)) => format!("{packs} x {}", measure_label(size, &line.unit)),
-        (None, Some(size)) => format!("{} packs", measure_label(size, &line.unit)),
-        (_, None) => "No pack size".to_string(),
-    }
-}
-
-/// The muted second line: the amount (and pack count) and the recipes that need it.
 fn secondary(line: &ShoppingListLine) -> String {
-    if line.used_in.is_empty() && line.added_by_hand {
-        return "Added by you".to_string();
+    let mut parts = Vec::new();
+    if line.qty.is_some() {
+        parts.push(amount_label(line.qty, &line.unit));
     }
-    let mut parts = vec![amount_label(line.qty, &line.unit), packs_label(line)];
-    if line.used_in.is_empty() {
-        parts.push("no longer on the plan".to_string());
-    } else {
-        parts.push(format!("for: {}", line.used_in.join(", ")));
+    if !line.added_by_hand && !line.used_in.is_empty() {
+        parts.push(line.used_in.join(", "));
     }
     parts.join(" · ")
 }
-
 /// One list line: a tick target (the box and the text beside it), and an
 /// action slot. `on_tick` is `None` for a line that cannot be ticked (asleep).
 /// `selected` marks a line queued to be slept.
@@ -74,7 +60,9 @@ pub fn LineRow(
                     Badge { tone: Tone::Amber, "Will sleep" }
                 }
             }
-            span { class: "{detail_class}", "{detail}" }
+            if !detail.is_empty() {
+                span { class: "{detail_class}", "{detail}" }
+            }
         }
     };
 

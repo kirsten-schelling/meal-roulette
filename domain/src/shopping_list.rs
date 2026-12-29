@@ -47,3 +47,19 @@ pub struct UpdateShoppingList {
     pub meal_plan_id: Option<Uuid>,
     pub name: Option<String>,
 }
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct ShopChoice {
+    pub id: Uuid,
+    pub name: String,
+    pub optional: bool,
+    pub asleep: bool,
+    pub listed: bool,
+}
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct BuyAgain {
+    pub id: Uuid,
+    pub name: String,
+    pub ingredient: bool,
+    pub days: i32,
+    pub interval: Option<i32>,
+}

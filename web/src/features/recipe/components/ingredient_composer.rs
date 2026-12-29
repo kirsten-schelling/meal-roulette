@@ -3,9 +3,11 @@ use crate::components::ui::input::focus_at_end;
 use crate::components::ui::{
     Button, ButtonVariant, Checkbox, ComboOption, Combobox, Input, Picker, Size, Text,
 };
-use crate::features::ingredient::parse::parse_purchase_size;
 use crate::features::recipe::components::ingredient_line::RecipeLine;
-use crate::models::qty_label;
+use crate::features::shopping_list::hooks::use_shopping_items::{
+    promote_shopping_item, use_shopping_items,
+};
+use crate::models::{error_message, qty_label};
 use dioxus::prelude::*;
 use domain::ingredient::IngredientEntry;
 use domain::unit::UnitEntry;
@@ -26,7 +28,7 @@ pub fn parse_qty(value: &str) -> Result<Option<Decimal>, String> {
 }
 
 /// The tinted "add ingredient" well: search-or-create an ingredient, give a
-/// brand-new one its unit and pack size, set qty/note, then emit the finished
+/// brand-new one its unit, set qty/note, then emit the finished
 /// line via `on_add`. The emitted line carries a placeholder `id` — the list
 /// owner assigns the real one. `taken` holds the lowercased names already in
 /// the recipe, so the same ingredient can't be added twice.
@@ -35,6 +37,7 @@ pub fn IngredientComposer(
     ingredient_options: Vec<ComboOption>,
     unit_options: Vec<ComboOption>,
     on_add: EventHandler<RecipeLine>,
+    on_promoted: EventHandler<()>,
     on_manage_units: Option<EventHandler<()>>,
     #[props(default)] taken: Vec<String>,
     #[props(default)] busy: bool,
@@ -44,17 +47,39 @@ pub fn IngredientComposer(
     let unit_id = format!("{root_id}-unit");
     let mut ingredient = use_signal(Picker::default);
     let mut unit = use_signal(Picker::default);
-    let mut purchase_size = use_signal(String::new);
     let mut qty = use_signal(String::new);
     let mut note = use_signal(String::new);
     let mut optional = use_signal(|| false);
     // Errors show once a field has been typed in, not while it's still untouched.
     let mut qty_touched = use_signal(|| false);
-    let mut size_touched = use_signal(|| false);
 
+    let mut shopping = use_shopping_items();
+    let mut promoting = use_signal(|| false);
+    let mut promotion_error = use_signal(|| None::<String>);
+    let mut choices = ingredient_options.clone();
+    if let Some(Ok(items)) = &*shopping.read() {
+        choices.extend(
+            items
+                .iter()
+                .filter(|item| {
+                    item.ingredient_id.is_none()
+                        && !ingredient_options
+                            .iter()
+                            .any(|i| i.label.eq_ignore_ascii_case(&item.name))
+                })
+                .map(|item| {
+                    ComboOption::new(item.id, item.name.clone()).with_hint("Shopping item")
+                }),
+        );
+    }
     let ing = ingredient();
+    let shopping_id = ing
+        .picked
+        .as_ref()
+        .filter(|opt| !ingredient_options.iter().any(|i| i.id == opt.id))
+        .map(|opt| opt.id);
     let creating = ing.is_new();
-    let composing = ing.is_resolved();
+    let composing = ing.is_resolved() && shopping_id.is_none();
 
     let duplicate = ing.is_resolved() && taken.contains(&ing.query.trim().to_lowercase());
 
@@ -69,17 +94,15 @@ pub fn IngredientComposer(
 
     let qty_check = parse_qty(&qty());
     let unit_ok = unit().is_resolved() || unit().query.trim().is_empty();
-    let size_check = parse_purchase_size(&purchase_size());
     let can_add = !busy
         && !duplicate
         && qty_check.is_ok()
         && if creating {
-            unit_ok && size_check.is_ok()
+            unit_ok
         } else {
             ing.picked.is_some()
         };
     let qty_error = qty_touched().then(|| qty_check.clone().err()).flatten();
-    let size_error = size_touched().then(|| size_check.clone().err()).flatten();
 
     // Picking a saved ingredient moves on to its quantity, and creating a new one to its
     // unit, so the list goes in by keyboard.
@@ -88,7 +111,7 @@ pub fn IngredientComposer(
         let unit_id = unit_id.clone();
         move || {
             let ing = ingredient();
-            if ing.picked.is_some() {
+            if ing.picked.is_some() && shopping_id.is_none() {
                 focus_at_end(&qty_id);
             } else if ing.is_new() {
                 focus_at_end(&unit_id);
@@ -99,12 +122,10 @@ pub fn IngredientComposer(
     let mut reset = move || {
         ingredient.set(Picker::default());
         unit.set(Picker::default());
-        purchase_size.set(String::new());
         qty.set(String::new());
         note.set(String::new());
         optional.set(false);
         qty_touched.set(false);
-        size_touched.set(false);
     };
 
     let root_for_submit = root_id.clone();
@@ -128,15 +149,12 @@ pub fn IngredientComposer(
                     (None, None) if u.query.trim().is_empty() => (String::new(), None),
                     (None, None) => return,
                 };
-                let Ok(size) = parse_purchase_size(&purchase_size()) else {
-                    return;
-                };
                 (
                     name.clone(),
                     unit_label,
                     IngredientEntry::New {
                         name: name.clone(),
-                        purchase_size: size,
+                        purchase_size: None,
                         unit: unit_entry,
                     },
                 )
@@ -159,28 +177,59 @@ pub fn IngredientComposer(
 
     let root_for_next = root_id.clone();
     let qty_id_for_unit = qty_id.clone();
-    let qty_id_for_size = qty_id.clone();
     rsx! {
         div { class: "mr-subpanel", id: "{root_id}",
             Combobox {
                 label: "Add ingredient".to_string(),
                 placeholder: "Search, or type a new one and press Enter…".to_string(),
-                options: ingredient_options.clone(),
+                options: choices,
                 picker: ingredient,
-                // A fresh create starts the unit/pack-size sub-form clean.
                 on_create: move |_| {
                     unit.set(Picker::default());
-                    purchase_size.set(String::new());
-                    size_touched.set(false);
                 },
             }
 
+            if let Some(item_id) = shopping_id {
+                Button {
+                    variant: ButtonVariant::Outline,
+                    loading: promoting(),
+                    disabled: promoting() || duplicate,
+                    onclick: move |_| {
+                        if promoting() {
+                            return;
+                        }
+                        promoting.set(true);
+                        promotion_error.set(None);
+                        spawn(async move {
+                            match promote_shopping_item(item_id, None).await {
+                                Ok(item) => {
+                                    if ingredient.peek().picked.as_ref().is_some_and(|p| p.id == item_id)
+                                    {
+                                        ingredient
+                                            .write()
+                                            .pick(
+                                                ComboOption::new(item.id, item.name).with_hint(item.unit),
+                                            );
+                                    }
+                                    shopping.restart();
+                                    on_promoted.call(());
+                                }
+                                Err(e) => promotion_error.set(Some(error_message(&e))),
+                            }
+                            promoting.set(false);
+                        });
+                    },
+                    "Use in recipe"
+                }
+                if let Some(msg) = promotion_error() {
+                    Text { "{msg}" }
+                }
+            }
             if duplicate {
                 Text { small: true, "That ingredient is already in this recipe. Edit its line instead." }
             }
 
             if creating && !duplicate {
-                Text { muted: true, small: true, "New ingredient: give it a unit and a pack size if it has them." }
                 div { class: "mr-form-grid",
                     div {
                         id: "{unit_id}",
@@ -199,25 +248,6 @@ pub fn IngredientComposer(
                             enterkeyhint: "next".to_string(),
                         }
                     }
-                    Input {
-                        label: "Purchase size (optional)".to_string(),
-                        kind: "number".to_string(),
-                        enterkeyhint: "next".to_string(),
-                        autocomplete: "off".to_string(),
-                        onkeydown: move |e: KeyboardEvent| {
-                            if e.key() == Key::Enter && unit_ok {
-                                focus_at_end(&qty_id_for_size);
-                            }
-                        },
-                        value: purchase_size(),
-                        oninput: move |e: FormEvent| {
-                            purchase_size.set(e.value());
-                            size_touched.set(true);
-                        },
-                        onblur: move |_| size_touched.set(true),
-                        error: size_error,
-                        placeholder: "e.g. 500".to_string(),
-                    }
                 }
             }
 
@@ -226,7 +256,6 @@ pub fn IngredientComposer(
                     div { class: "mr-qty", id: "{qty_id}",
                         Input {
                             label: qty_label.clone(),
-                            kind: "number".to_string(),
                             inputmode: "decimal".to_string(),
                             enterkeyhint: "next".to_string(),
                             autocomplete: "off".to_string(),
@@ -274,7 +303,7 @@ pub fn IngredientComposer(
                         "Add to recipe"
                     }
                 }
-            } else if !composing {
+            } else if !composing && shopping_id.is_none() {
                 Text { muted: true, small: true,
                     "Pick one from the list, or type a new name and press Enter to create it."
                 }

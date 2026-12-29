@@ -3,7 +3,7 @@ use dioxus::prelude::*;
 
 /// Focuses the text control `id` names (or the first one inside it) and puts the caret
 /// after its text, so a field opened by a tap is ready to type into. Inputs that have no
-/// text caret (`number`) reject `setSelectionRange`, hence the `try`.
+/// text caret (`date`) reject `setSelectionRange`, hence the `try`.
 pub(crate) fn focus_at_end(id: &str) {
     let _ = document::eval(&FOCUS_AT_END.replace("__ID__", id));
 }
@@ -28,7 +28,7 @@ pub fn Input(
     /// Controlled value — pass a signal's value and update it in `oninput`.
     value: String,
     oninput: EventHandler<FormEvent>,
-    /// HTML input type: "text", "number", "email", … Defaults to "text".
+    /// HTML input type, e.g. "text", "url", "email".
     #[props(default = "text".to_string())]
     kind: String,
     #[props(optional)] placeholder: Option<String>,
@@ -41,6 +41,7 @@ pub fn Input(
     /// Which on-screen keyboard a phone shows (`decimal`, `url`, …).
     #[props(optional)]
     inputmode: Option<String>,
+    #[props(default)] signed: bool,
     /// Label of the keyboard's Enter key (`next`, `done`, …).
     #[props(optional)]
     enterkeyhint: Option<String>,
@@ -54,9 +55,14 @@ pub fn Input(
 ) -> Element {
     let id = use_control_id();
     let has_error = error.is_some();
+    let numeric = matches!(inputmode.as_deref(), Some("numeric" | "decimal"));
 
     rsx! {
-        Field { label, error, required, control_id: id.clone(),
+        Field {
+            label,
+            error,
+            required,
+            control_id: id.clone(),
             input {
                 id: "{id}",
                 class: "mr-input",
@@ -66,6 +72,7 @@ pub fn Input(
                 required,
                 disabled,
                 inputmode,
+                "data-signed": signed.then_some(""),
                 enterkeyhint,
                 autocomplete,
                 aria_required: required.then_some("true"),
@@ -74,6 +81,9 @@ pub fn Input(
                 onmounted: {
                     let id = id.clone();
                     move |_| {
+                        if numeric {
+                            filter_number(&id);
+                        }
                         if autofocus {
                             focus_at_end(&id);
                         }
@@ -94,3 +104,41 @@ pub fn Input(
         }
     }
 }
+
+pub(super) fn filter_number(id: &str) {
+    let _ = document::eval(&NUMBER_FILTER.replace("__ID__", id));
+}
+
+const NUMBER_FILTER: &str = r#"
+const input = document.getElementById("__ID__");
+if (!input) return;
+const clean = text => {
+  let kept = "";
+  for (const c of text.normalize("NFKC")) {
+    if (c >= "0" && c <= "9") kept += c;
+    else if (c === "." && input.inputMode === "decimal" && !kept.includes(".")) kept += c;
+    else if (c === "-" && "signed" in input.dataset && !kept) kept += c;
+  }
+  return kept;
+};
+input.addEventListener("beforeinput", e => {
+  if (!e.isComposing && e.inputType === "insertText" && e.data && !clean(e.data)) e.preventDefault();
+});
+function sanitise() {
+  const typed = input.value;
+  const value = clean(typed);
+  if (value !== typed) {
+    const caret = clean(typed.slice(0, input.selectionStart)).length;
+    input.value = value;
+    input.setSelectionRange(caret, caret);
+  }
+}
+input.addEventListener("input", e => {
+  if (e.isComposing) e.stopPropagation();
+  else sanitise();
+});
+input.addEventListener("compositionend", () => {
+  sanitise();
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+});
+"#;

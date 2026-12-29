@@ -138,6 +138,8 @@ mod tests {
             import_phrase: Some(phrase.to_string()),
         };
         let new_recipe = NewRecipe {
+            source_url: None,
+            from_draft: None,
             household_id: None,
             title: "Omelette".to_string(),
             difficulty: 1,

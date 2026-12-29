@@ -38,11 +38,6 @@ fn describe(finding: &Finding) -> (String, String, String) {
                 .join(", "),
             manage_param(*kind),
         ),
-        Finding::MissingPurchaseSize { names } => (
-            format!("{} ingredients have no purchase size", names.len()),
-            names.join(", "),
-            String::new(),
-        ),
     }
 }
 
@@ -72,7 +67,9 @@ pub fn HousekeepingCard() -> Element {
                                 class: "mr-housekeeping__item",
                                 span { class: "mr-cell-strong", "{title}" }
                                 span { class: "mr-housekeeping__detail", "{detail}" }
-                                span { class: "mr-dashlink__arrow", Icon { name: IconName::ChevronRight } }
+                                span { class: "mr-dashlink__arrow",
+                                    Icon { name: IconName::ChevronRight }
+                                }
                             }
                         }
                     }

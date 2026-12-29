@@ -38,11 +38,14 @@ fn matches_one(recipe: &RecipeOverview, field: &str, value: &str) -> bool {
             .protein
             .as_deref()
             .is_some_and(|p| contains(p, value)),
-        DIFFICULTY => number_range(value).is_some_and(|range| range.contains(&r.difficulty)),
+        DIFFICULTY => {
+            r.difficulty > 0
+                && number_range(value).is_some_and(|range| range.contains(&r.difficulty))
+        }
         MAX_TIME => value
             .trim()
             .parse::<i16>()
-            .is_ok_and(|max| r.time_mins <= max),
+            .is_ok_and(|max| r.time_mins > 0 && r.time_mins <= max),
         SERVINGS => number_range(value).is_some_and(|range| range.contains(&r.servings)),
         HEALTHINESS => number_range(value)
             .is_some_and(|range| r.healthiness.is_some_and(|h| range.contains(&h))),
@@ -62,6 +65,10 @@ fn matches_query(recipe: &RecipeOverview, query: &str) -> bool {
             .protein
             .as_deref()
             .is_some_and(|p| contains(p, query))
+        || recipe
+            .ingredient_names
+            .iter()
+            .any(|name| contains(name, query))
         || recipe.tags.iter().any(|t| contains(&t.name, query))
 }
 
@@ -112,6 +119,9 @@ mod tests {
         tags: &[&str],
     ) -> RecipeOverview {
         RecipeOverview {
+            source_url: None,
+            ingredient_names: Vec::new(),
+            last_cooked: None,
             recipe: Recipe {
                 id: Uuid::nil(),
                 household_id: None,
@@ -157,6 +167,12 @@ mod tests {
 
     #[test]
     fn free_text_searches_title_and_lookups() {
+        let mut recipes = pool();
+        recipes[0].ingredient_names = vec!["Shallot".into(), "Spring onion".into()];
+        assert_eq!(
+            titles(matching(&recipes, "spring onion", &[])),
+            ["Pad Thai"]
+        );
         assert_eq!(titles(matching(&pool(), "curry", &[])), ["Green curry"]);
         assert_eq!(titles(matching(&pool(), "italian", &[])), ["Lasagne"]);
     }
@@ -167,6 +183,15 @@ mod tests {
         assert_eq!(either.len(), 3);
         let both = matching(&pool(), "", &chips(&["Tag: quick", "Tag: vegetarian"]));
         assert_eq!(titles(both), ["Green curry"]);
+    }
+
+    #[test]
+    fn unspecified_estimates_are_browsable_but_never_satisfy_explicit_limits() {
+        let recipes = [recipe("Soup", "Thai", 0, 0, &[])];
+        assert_eq!(matching(&recipes, "", &[]).len(), 1);
+        for filter in ["Max time: 20", "Difficulty: 0-3"] {
+            assert!(matching(&recipes, "", &chips(&[filter])).is_empty());
+        }
     }
 
     #[test]

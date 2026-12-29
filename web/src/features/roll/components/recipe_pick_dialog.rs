@@ -1,6 +1,7 @@
 use crate::components::ui::*;
 use crate::features::recipe::hooks::use_recipe::use_get_recipe_overviews;
-use crate::models::{difficulty_label, error_message};
+use crate::features::roll::components::roll_results::meta_line;
+use crate::models::error_message;
 use dioxus::prelude::*;
 use domain::recipe::RecipeOverview;
 use domain::roll::PreviewMeal;
@@ -69,7 +70,7 @@ pub fn RecipePickDialog(
                                             },
                                             span { class: "mr-result__title", "{overview.recipe.title}" }
                                             span { class: "mr-result__meta",
-                                                "{difficulty_label(i32::from(overview.recipe.difficulty))} · {overview.recipe.time_mins} min"
+                                                "{meta_line(&as_meal(overview))}"
                                             }
                                         }
                                     }

@@ -25,9 +25,8 @@ pub fn RollHero(
                     div { class: "mr-wheel__hub" }
                 }
             }
-            Heading { level: 1, "Roll a week" }
+            Heading { level: 1, "Roll" }
             div { class: "mr-roll-plan",
-                span { "Plan" }
                 NumberStepper {
                     value: days,
                     onchange: move |n| on_days.call(n),
@@ -52,6 +51,7 @@ pub fn RollHero(
 /// of the screen so it is always in reach.
 #[component]
 pub fn RollBar(
+    days: u32,
     rolling: bool,
     disabled: bool,
     on_roll: EventHandler<()>,
@@ -72,7 +72,7 @@ pub fn RollBar(
                 loading: rolling,
                 disabled,
                 onclick: move |_| on_roll.call(()),
-                "Roll"
+                if days == 1 { "Roll 1 dinner" } else { "Roll {days} dinners" }
             }
             if let Some(text) = note.clone() {
                 p { class: "{note_cls}", "{text}" }

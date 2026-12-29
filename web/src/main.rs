@@ -37,6 +37,9 @@ const PLAIN: AssetOptions = AssetOptions::builder()
 fn App() -> Element {
     rsx! {
         document::Stylesheet { href: asset!("/assets/primitives.css") }
+        document::Stylesheet { href: asset!("/assets/shopping.css") }
+        document::Stylesheet { href: asset!("/assets/recipes.css") }
+        document::Stylesheet { href: asset!("/assets/roll.css") }
         // The default viewport meta lacks viewport-fit=cover, which the safe-area padding needs.
         // resizes-content makes Android Chrome shrink the layout viewport (and so the dialog's
         // dvh cap) when the keyboard opens, instead of covering the focused field.

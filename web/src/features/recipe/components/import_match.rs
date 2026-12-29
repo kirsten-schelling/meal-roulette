@@ -17,7 +17,11 @@ pub fn ImportMatch(
         return rsx! {};
     };
     let id = line.id;
-    let phrase = import.phrase.clone();
+    let phrase = if import.original.is_empty() {
+        &import.phrase
+    } else {
+        &import.original
+    };
     let start = match &line.ingredient {
         IngredientEntry::Existing(ing) => {
             let mut p = Picker::default();
@@ -50,6 +54,15 @@ pub fn ImportMatch(
 
     rsx! {
         div { class: "mr-import-match",
+            if import.as_new.qty.is_some() && line.qty.is_empty() {
+                strong { "Check the amount for {line.unit}" }
+            }
+            if line.note.starts_with("also ") || line.note.contains("; also ") {
+                strong { "Repeated ingredient · Check the total amount" }
+            }
+            if let Some(candidate) = import.suggestion.as_ref().filter(|_| !import.matched) {
+                strong { "Possible match · {candidate.line.name}" }
+            }
             Combobox {
                 placeholder: "Search, or type a new one and press Enter…".to_string(),
                 options: ingredient_options,

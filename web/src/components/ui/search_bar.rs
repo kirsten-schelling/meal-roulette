@@ -46,9 +46,11 @@ pub fn SearchBar(
     /// Bump this number to empty the bar (text, chips and any half-typed filter).
     #[props(default)]
     reset: u32,
+    #[props(default)] initial_query: String,
+    #[props(default)] initial_filters: Vec<String>,
 ) -> Element {
-    let mut chips = use_signal(Vec::<String>::new);
-    let mut text = use_signal(String::new);
+    let mut chips = use_signal(|| initial_filters);
+    let mut text = use_signal(|| initial_query);
     // The filter you picked from `+` and are now typing a value for.
     let mut pending = use_signal(|| None as Option<FilterField>);
     let mut menu = use_signal(|| false);
@@ -256,7 +258,7 @@ pub fn SearchBar(
                             id: "{menu_list_id}",
                             class: "mr-sel__list mr-scroll",
                             role: "listbox",
-                            for (i , f) in filters.iter().enumerate() {
+                            for (i, f) in filters.iter().enumerate() {
                                 div {
                                     key: "{f.label}",
                                     id: "{option_id(&menu_base, i)}",

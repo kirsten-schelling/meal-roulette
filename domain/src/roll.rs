@@ -262,6 +262,8 @@ pub struct RerollPreviewRequest {
     pub constraints: RollConstraints,
     /// The roll's recipes in roll order.
     pub recipe_ids: Vec<Uuid>,
+    #[serde(default)]
+    pub previous: Vec<Uuid>,
     pub day: u16,
 }
 
