@@ -28,7 +28,7 @@ between generic and feature-scoped components and hooks. Read
 - Web: `cd web && dx serve` -> http://localhost:8080 (app + `#[server]` functions + REST under `/api`)
 - REST on its own (optional): `cargo run -p api` -> http://localhost:3000
 - Tests: `cargo test --workspace`; lint: `just lint`
-- Deploy: a merge to `main` deploys to Fly.io and runs migrations
+- Deploy: a merge to `main` publishes an image, which the hub deploys with its migrations
   ([docs/guides/deploy.md](docs/guides/deploy.md))
 
 ## Conventions

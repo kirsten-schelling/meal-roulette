@@ -94,16 +94,11 @@ If it fails to load, check `fly logs --app meal-roulette` for `tailscale up` and
 
 ## Deploying from GitHub
 
-`.github/workflows/ci.yml` calls the hub's publish workflow for every push to `main` once the checks pass. That publishes
-the image and deploys it, and fails if the app has a public IP. It needs a repo secret
-`FLY_API_TOKEN` holding a deploy token scoped to the app:
-
-```
-fly tokens create deploy --app meal-roulette | gh secret set FLY_API_TOKEN
-```
+`.github/workflows/ci.yml` tests every push to `main` and publishes the image. The hub looks for a new image every 15 minutes, runs
+the migrations and deploys it. To deploy at once, run the Deploy workflow from the hub's Actions tab.
 
 ## Updating
 
-- App: merge to `main`. A page left open loads the new version on reload.
+- App: merge to `main`. It is live within about half an hour. A page left open loads the new version on reload.
 - Neon: edit `infra/index.ts`, run `pulumi up`.
 - Tailscale key: `fly secrets set TS_AUTHKEY=...`.
