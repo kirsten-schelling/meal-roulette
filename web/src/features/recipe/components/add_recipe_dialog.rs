@@ -1,6 +1,6 @@
 use crate::components::ui::{
-    Alert, Button, ButtonVariant, ComboOption, ConfirmDialog, Heading, Icon, IconName, Modal,
-    Picker, Text, Textarea, Tone,
+    Alert, Button, ButtonVariant, ComboOption, Combobox, ConfirmDialog, Heading, Modal, Picker,
+    Size, Text, Textarea, Tone,
 };
 use crate::features::ingredient::hooks::use_ingredient::use_get_ingredients;
 use crate::features::library::components::{ManageListsDialog, ManageTab};
@@ -13,12 +13,13 @@ use crate::features::recipe::components::recipe_fields::{
     options_from, use_recipe_catalogs, use_recipe_form, RecipeFields, Snapshot,
 };
 use crate::features::recipe::components::recipe_seed::RecipeSeed;
+use crate::features::recipe::components::review_row::ReviewRow;
 use crate::features::recipe::hooks::use_recipe::{
     import_ingredient_lines, save_recipe_draft, use_add_recipe,
 };
 use crate::features::unit::hooks::use_unit::use_get_units;
 use crate::hooks::use_toast::use_toast;
-use crate::models::error_message;
+use crate::models::{difficulty_label, error_message};
 use dioxus::prelude::*;
 use domain::ingredient::IngredientEntry;
 use domain::recipe::RecipeDraft;
@@ -82,6 +83,15 @@ fn pending_units(lines: &[RecipeLine], saved: &[ComboOption]) -> Vec<ComboOption
     pending
 }
 
+/// Which part of the form is open. One at a time, so the list stays short on a phone.
+#[derive(Clone, Copy, PartialEq)]
+enum Open {
+    Protein,
+    Line(usize),
+    Lines,
+    Details,
+}
+
 fn seeded_lines(seed: &RecipeSeed) -> Vec<RecipeLine> {
     seed.ingredient
         .iter()
@@ -120,15 +130,29 @@ pub fn AddRecipeDialog(
     #[props(optional)] idea: Option<SavedIdea>,
 ) -> Element {
     let form = use_recipe_form(None);
-    let previous = idea.as_ref().map(|draft| draft.key);
     let source = idea.as_ref().map(|draft| &draft.content);
     use_hook(|| match source {
         Some(saved) => form.restore(saved.form.clone()),
         None => form.prefill(&seed),
     });
-    let mut url = use_signal(|| source.map(|s| s.url.clone()).unwrap_or_default());
+    // Older drafts kept whatever was in the link box here, link or not.
+    let (kept_link, kept_text) = source
+        .map(|s| s.url.trim().to_owned())
+        .map(|text| {
+            if is_web_link(&text) {
+                (text, String::new())
+            } else {
+                (String::new(), text)
+            }
+        })
+        .unwrap_or_default();
+    let mut url = use_signal(|| kept_link);
+    let entry = use_signal(|| kept_text);
     let mut pasted = use_signal(|| source.map(|s| s.pasted.clone()).unwrap_or_default());
     let mut paste_open = use_signal(|| !pasted.peek().is_empty());
+    let mut open = use_signal(|| None as Option<Open>);
+    // The draft's id and revision once there is one.
+    let mut draft_key = use_signal(|| idea.as_ref().map(|draft| draft.key));
     let mut composing = use_signal(|| false);
     let mut importing = use_signal(|| false);
     let mut saving_draft = use_signal(|| false);
@@ -148,6 +172,14 @@ pub fn AddRecipeDialog(
             .map(|s| s.lines.clone())
             .unwrap_or_else(|| seeded_lines(&seed))
     });
+    let current = move || DraftContent {
+        form: form.snapshot(),
+        url: url(),
+        lines: lines(),
+        pasted: pasted(),
+    };
+    // The content as last saved, or as the form opened.
+    let mut stored = use_signal(current);
     // Hands out unique ids for the in-memory recipe lines (not persisted yet).
     let mut next_id =
         use_signal(|| lines.peek().iter().map(|l| l.id).max().unwrap_or_default() + 1);
@@ -186,33 +218,43 @@ pub fn AddRecipeDialog(
     unit_options.extend(pending_units(&lines_now, &saved_units));
     let taken: Vec<String> = lines_now.iter().map(|l| l.name.to_lowercase()).collect();
 
-    let content = DraftContent {
-        form: form.snapshot(),
-        url: url(),
-        lines: lines_now.clone(),
-        pasted: pasted(),
-    };
-    let dirty = source.map_or_else(
-        || form.is_dirty() || !lines_now.is_empty() || !url().is_empty() || !pasted().is_empty(),
-        |s| *s != content,
-    );
-    let mut missing = form.missing();
-    if !pasted().trim().is_empty() {
-        missing.push("Review or clear pasted ingredients".to_string());
-    }
-    if editing_id().is_some() {
-        missing.push("Finish editing the ingredient".to_string());
-    }
-    let valid_url = is_web_link(url().trim());
-    if !url().trim().is_empty() && !valid_url {
-        missing.push("Enter a valid link or clear it".to_string());
-    }
-    let can_keep = valid_url || !form.title.read().trim().is_empty();
+    let dirty = *stored.read() != current() || !entry().trim().is_empty();
+    let duplicate = |index: usize| taken[..index].contains(&taken[index]);
+    let has_duplicates = (0..line_count).any(duplicate);
+    let to_review: Vec<(RecipeLine, String)> = lines_now
+        .iter()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            let reason = if duplicate(index) {
+                Some("Already in this recipe".to_string())
+            } else {
+                line.review_reason()
+            };
+            reason.map(|reason| (line.clone(), reason))
+        })
+        .collect();
+    let settled: Vec<RecipeLine> = lines_now
+        .iter()
+        .filter(|line| !to_review.iter().any(|(other, _)| other.id == line.id))
+        .cloned()
+        .collect();
+    let needs_protein = !form.protein.read().is_resolved();
+    let detail_issues = form.missing_details();
+    let review_count = to_review.len() + detail_issues.len() + usize::from(needs_protein);
+    let complete = form.missing().is_empty()
+        && !has_duplicates
+        && pasted().trim().is_empty()
+        && editing_id().is_none();
+    let has_title = !form.title.read().trim().is_empty();
+    let has_link = !url().is_empty();
+    let started = has_title || has_link || line_count > 0;
+    let can_keep = has_title || has_link;
     let busy = saving || saving_draft() || importing();
-    let keep = move |_: MouseEvent| {
-        if saving_draft() || !can_keep {
+    let store = use_callback(move |then_close: bool| {
+        if saving_draft() {
             return;
         }
+        let content = current();
         let payload = match serde_json::to_value(&content) {
             Ok(data) => data,
             Err(e) => {
@@ -221,21 +263,26 @@ pub fn AddRecipeDialog(
             }
         };
         saving_draft.set(true);
+        action_error.set(None);
         spawn(async move {
-            match save_recipe_draft(previous, payload).await {
-                Ok(()) => {
-                    toast.show(
-                        Some("Idea saved".to_string()),
-                        "Find it under Saved ideas in Recipes.".to_string(),
-                        Tone::Green,
-                    );
-                    on_saved.call(());
+            match save_recipe_draft(draft_key(), payload).await {
+                Ok(key) => {
+                    draft_key.set(Some(key));
+                    stored.set(content);
+                    if then_close {
+                        toast.show(
+                            Some("Draft saved".to_string()),
+                            "Find it under Saved ideas in Recipes.".to_string(),
+                            Tone::Green,
+                        );
+                        on_saved.call(());
+                    }
                 }
                 Err(e) => action_error.set(Some(error_message(&e))),
             }
             saving_draft.set(false);
         });
-    };
+    });
     let mut request_close = move || {
         if busy {
             return;
@@ -248,8 +295,8 @@ pub fn AddRecipeDialog(
     };
     let save = move |_| {
         if let Some(mut recipe) = form.new_recipe(line_entries(&lines())) {
-            recipe.from_draft = previous;
-            recipe.source_url = valid_url.then(|| url().trim().to_owned());
+            recipe.from_draft = draft_key();
+            recipe.source_url = Some(url()).filter(|link| !link.is_empty());
             add_recipe.submit(recipe);
         }
     };
@@ -282,19 +329,12 @@ pub fn AddRecipeDialog(
                         suggestion: ing.suggestion,
                         as_new: ing.as_new,
                         matched,
+                        reviewed: false,
                     }),
                 }
             })
             .collect();
         next_id.set(first + imported.len());
-        let mut imported = imported;
-        imported.sort_by_key(|line| {
-            line.import.as_ref().is_some_and(|i| {
-                i.matched
-                    && (line.qty.is_empty() == i.as_new.qty.is_none())
-                    && !line.note.contains("also ")
-            })
-        });
         lines.write().extend(imported);
     });
     let apply_import = use_callback(move |recipe: RecipeImport| {
@@ -311,6 +351,8 @@ pub fn AddRecipeDialog(
         editing_id.set(None);
         add_import.call(recipe.ingredients);
         pending.set(None);
+        open.set(None);
+        store.call(false);
     });
     let parse_paste = move |_| {
         if importing() {
@@ -374,6 +416,7 @@ pub fn AddRecipeDialog(
                 .suggestion
                 .as_ref()
                 .is_some_and(|s| s.line.ingredient == line.ingredient);
+            import.reviewed = true;
         } else if picked.new_name.is_some() {
             if matches!(&line.ingredient, IngredientEntry::New { name: n, .. } if *n == name) {
                 return;
@@ -400,26 +443,98 @@ pub fn AddRecipeDialog(
             };
             line.name = name;
             import.matched = false;
+            import.reviewed = true;
         }
     };
 
-    if lines_now
-        .iter()
-        .enumerate()
-        .any(|(index, line)| taken[..index].contains(&line.name.to_lowercase()))
-    {
-        missing.push("Resolve duplicate ingredient names".to_string());
+    let mut settle = move |id: usize| {
+        if let Some(import) = lines
+            .write()
+            .iter_mut()
+            .find(|l| l.id == id)
+            .and_then(|l| l.import.as_mut())
+        {
+            import.reviewed = true;
+        }
+    };
+    let mut toggle = move |part: Open| {
+        open.set((open() != Some(part)).then_some(part));
+        editing_id.set(None);
+    };
+    let line_editor = |line: &RecipeLine| {
+        rsx! {
+            IngredientLine {
+                key: "{line.id}",
+                line: line.clone(),
+                editing: editing_id() == Some(line.id),
+                ingredient_options: ingredient_options.clone(),
+                on_change: change_line,
+                taken: taken.clone(),
+                on_edit: move |id: usize| editing_id.set(Some(id)),
+                on_cancel: move |_| editing_id.set(None),
+                on_save: move |updated: RecipeLine| {
+                    let id = updated.id;
+                    if let Some(l) = lines.write().iter_mut().find(|l| l.id == id) {
+                        *l = updated;
+                    }
+                    settle(id);
+                    editing_id.set(None);
+                },
+                on_remove: move |id: usize| lines.write().retain(|l| l.id != id),
+            }
+        }
+    };
+
+    let mut about = Vec::new();
+    if let Ok(mins @ 1..) = form.time_mins.read().trim().parse::<i16>() {
+        about.push(format!("{mins} min"));
     }
+    if let Ok(servings @ 1..) = form.servings.read().trim().parse::<i16>() {
+        about.push(format!("Serves {servings}"));
+    }
+    if (form.difficulty)() > 0 {
+        about.push(difficulty_label(i32::from((form.difficulty)())).to_owned());
+    }
+    let about = about.join(" · ");
+    let heading = if has_title {
+        form.title.read().trim().to_owned()
+    } else {
+        "Untitled recipe".to_string()
+    };
+    let new_count = settled
+        .iter()
+        .filter(|l| matches!(l.ingredient, IngredientEntry::New { .. }))
+        .count();
+    let settled_title = match (to_review.is_empty(), settled.len()) {
+        (true, 1) => "1 ingredient".to_string(),
+        (true, n) => format!("{n} ingredients"),
+        (false, 1) => "1 other ingredient".to_string(),
+        (false, n) => format!("{n} other ingredients"),
+    };
+    let settled_hint = match new_count {
+        0 => "Matched".to_string(),
+        n if n == settled.len() => "New to your library".to_string(),
+        n => format!("Matched · {n} new to your library"),
+    };
+    let details_hint = if needs_protein {
+        "Servings, time, difficulty, tags and more".to_string()
+    } else {
+        format!(
+            "{} · Servings, time, tags and more",
+            form.protein.read().query.trim()
+        )
+    };
+
     rsx! {
         Modal {
             wide: true,
             focus_dialog: true,
             on_close: move |_| request_close(),
-            title: (if previous.is_some() { "Finish recipe" } else { "Add recipe" }).to_string(),
+            title: (if idea.is_some() { "Finish recipe" } else { "Add recipe" }).to_string(),
             div { class: "mr-recipe-dialog",
                 div { class: "mr-recipe-dialog__content",
                     ImportFromLink {
-                        url,
+                        entry,
                         loading: importing,
                         on_import: move |recipe: RecipeImport| {
                             if lines.read().is_empty() && form.title.read().trim().is_empty() {
@@ -428,87 +543,208 @@ pub fn AddRecipeDialog(
                                 pending.set(Some(recipe));
                             }
                         },
-                        has_title: !form.title.read().trim().is_empty(),
+                        on_failed: move |link: String| {
+                            if url.peek().is_empty() {
+                                url.set(link);
+                            }
+                        },
+                        has_title,
                         on_title: move |text: String| {
                             let mut form = form;
                             form.title.set(text);
                         },
                     }
-                    RecipeFields {
-                        form,
-                        cuisine_options: catalogs.cuisine_options(),
-                        protein_options: catalogs.protein_options(),
-                        tag_options: catalogs.tag_options(),
-                        on_manage: move |tab: ManageTab| managing.set(Some(tab)),
-                        div { class: "mr-recipe-lines",
-                            Heading { level: 3, "Ingredients ({line_count})" }
-                            div { class: "mr-inline-add",
-                                Button {
-                                    variant: ButtonVariant::Outline,
-                                    onclick: move |_| composing.toggle(),
-                                    Icon { name: IconName::Plus }
-                                    if composing() {
-                                        "Done adding"
+                    if started {
+                        section {
+                            div { class: "mr-linesection",
+                                h2 {
+                                    if has_link {
+                                        "From link"
                                     } else {
-                                        "Add ingredient"
+                                        "New recipe"
                                     }
                                 }
-                                Button {
-                                    variant: ButtonVariant::Outline,
-                                    onclick: move |_| paste_open.toggle(),
-                                    if paste_open() {
-                                        "Hide paste"
-                                    } else {
-                                        "Paste ingredients"
+                                span { role: "status",
+                                    if saving_draft() {
+                                        "Saving…"
+                                    } else if dirty {
+                                        "Not saved yet"
+                                    } else if draft_key().is_some() {
+                                        "Draft saved"
                                     }
                                 }
                             }
-                            if paste_open() {
-                                Textarea {
-                                    label: "Paste ingredients".to_string(),
-                                    value: pasted(),
-                                    oninput: move |e: FormEvent| pasted.set(e.value()),
-                                    placeholder: "180 g orzo\n1 lemon\nSalt".to_string(),
-                                }
-                                Button {
-                                    variant: ButtonVariant::Outline,
-                                    disabled: busy || pasted().trim().is_empty(),
-                                    onclick: parse_paste,
-                                    "Review ingredients"
-                                }
-                            }
-                            if composing() {
-                                IngredientComposer {
-                                    on_promoted: move |_| ingredients.restart(),
-                                    ingredient_options: ingredient_options.clone(),
-                                    unit_options: unit_options.clone(),
-                                    taken: taken.clone(),
-                                    on_manage_units: move |_| managing.set(Some(ManageTab::Units)),
-                                    on_add: move |mut line: RecipeLine| {
-                                        line.id = next_id();
-                                        next_id += 1;
-                                        lines.write().push(line);
-                                    },
+                            Heading { level: 2, "{heading}" }
+                            p { class: "mr-recipe-about",
+                                "{about}"
+                                if has_link {
+                                    " · "
+                                    a {
+                                        class: "mr-textlink",
+                                        href: "{url}",
+                                        target: "_blank",
+                                        rel: "noopener noreferrer",
+                                        "View source"
+                                    }
                                 }
                             }
-                            for line in lines_now.iter() {
-                                IngredientLine {
-                                    key: "{line.id}",
-                                    line: line.clone(),
-                                    editing: editing_id() == Some(line.id),
-                                    ingredient_options: ingredient_options.clone(),
-                                    on_change: change_line,
-                                    taken: taken.clone(),
-                                    on_edit: move |id: usize| editing_id.set(Some(id)),
-                                    on_cancel: move |_| editing_id.set(None),
-                                    on_save: move |updated: RecipeLine| {
-                                        if let Some(l) = lines.write().iter_mut().find(|l| l.id == updated.id) {
-                                            *l = updated;
+                        }
+                        section {
+                            if review_count > 0 {
+                                div { class: "mr-linesection",
+                                    h2 { "Needs review" }
+                                    span { "{review_count}" }
+                                }
+                            }
+                            for issue in detail_issues {
+                                ReviewRow {
+                                    key: "{issue}",
+                                    title: issue.clone(),
+                                    hint: "Needed before you can save the recipe".to_string(),
+                                    action: "Fix".to_string(),
+                                    open: false,
+                                    ontoggle: move |_| open.set(Some(Open::Details)),
+                                }
+                            }
+                            if needs_protein {
+                                ReviewRow {
+                                    title: "Main protein".to_string(),
+                                    hint: "Required for rolling".to_string(),
+                                    action: "Choose".to_string(),
+                                    open: open() == Some(Open::Protein),
+                                    ontoggle: move |_| toggle(Open::Protein),
+                                    Combobox {
+                                        placeholder: "Search or type a new protein".to_string(),
+                                        options: catalogs.protein_options(),
+                                        picker: form.protein,
+                                    }
+                                }
+                            }
+                            for (line, reason) in to_review.iter() {
+                                {
+                                    let id = line.id;
+                                    let candidate = line
+                                        .import
+                                        .as_ref()
+                                        .filter(|i| !i.matched && !i.reviewed)
+                                        .and_then(|i| i.suggestion.as_ref())
+                                        .and_then(|s| match s.line.ingredient {
+                                            IngredientEntry::Existing(existing) => {
+                                                Some(
+                                                    ComboOption::new(existing, s.line.name.clone())
+                                                        .with_hint(s.line.unit.clone()),
+                                                )
+                                            }
+                                            _ => None,
+                                        });
+                                    let keep = if candidate.is_some() {
+                                        format!("Keep “{}”", line.name)
+                                    } else {
+                                        "Looks right".to_string()
+                                    };
+                                    let use_label = candidate.as_ref().map(|c| format!("Use {}", c.label));
+                                    let is_open = open() == Some(Open::Line(id));
+                                    let settles = line.review_reason().is_some();
+                                    rsx! {
+                                        ReviewRow {
+                                            key: "{id}",
+                                            title: line.name.clone(),
+                                            hint: reason.clone(),
+                                            action: "Review".to_string(),
+                                            open: is_open,
+                                            ontoggle: move |_| toggle(Open::Line(id)),
+                                            if is_open {
+                                                {line_editor(line)}
+                                                if settles {
+                                                    div { class: "mr-fixes",
+                                                        if let Some((option, label)) = candidate.zip(use_label) {
+                                                            Button {
+                                                                variant: ButtonVariant::Outline,
+                                                                onclick: move |_| {
+                                                                    let mut picked = Picker::default();
+                                                                    picked.pick(option.clone());
+                                                                    change_line((id, picked));
+                                                                },
+                                                                "{label}"
+                                                            }
+                                                        }
+                                                        Button {
+                                                            variant: ButtonVariant::Outline,
+                                                            onclick: move |_| settle(id),
+                                                            "{keep}"
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
-                                        editing_id.set(None);
-                                    },
-                                    on_remove: move |id: usize| lines.write().retain(|l| l.id != id),
+                                    }
                                 }
+                            }
+                            if !settled.is_empty() {
+                                ReviewRow {
+                                    title: settled_title,
+                                    hint: settled_hint,
+                                    action: "View".to_string(),
+                                    open: open() == Some(Open::Lines),
+                                    ontoggle: move |_| toggle(Open::Lines),
+                                    for line in settled.iter() {
+                                        {line_editor(line)}
+                                    }
+                                }
+                            }
+                            ReviewRow {
+                                title: "Details".to_string(),
+                                hint: details_hint,
+                                action: "Edit".to_string(),
+                                open: open() == Some(Open::Details),
+                                ontoggle: move |_| toggle(Open::Details),
+                                RecipeFields {
+                                    form,
+                                    cuisine_options: catalogs.cuisine_options(),
+                                    protein_options: catalogs.protein_options(),
+                                    tag_options: catalogs.tag_options(),
+                                    on_manage: move |tab: ManageTab| managing.set(Some(tab)),
+                                }
+                            }
+                        }
+                    }
+                    if paste_open() {
+                        div {
+                            class: "mr-recipe-lines",
+                            onmounted: move |e: MountedEvent| async move {
+                                let _ = e.scroll_to(ScrollBehavior::Smooth).await;
+                            },
+                            Textarea {
+                                label: "Paste ingredient lines".to_string(),
+                                value: pasted(),
+                                oninput: move |e: FormEvent| pasted.set(e.value()),
+                                placeholder: "180 g orzo\n1 lemon\nSalt".to_string(),
+                            }
+                            Button {
+                                variant: ButtonVariant::Outline,
+                                disabled: busy || pasted().trim().is_empty(),
+                                onclick: parse_paste,
+                                "Add these ingredients"
+                            }
+                        }
+                    }
+                    if composing() {
+                        div {
+                            class: "mr-recipe-lines",
+                            onmounted: move |e: MountedEvent| async move {
+                                let _ = e.scroll_to(ScrollBehavior::Smooth).await;
+                            },
+                            IngredientComposer {
+                                on_promoted: move |_| ingredients.restart(),
+                                ingredient_options: ingredient_options.clone(),
+                                unit_options: unit_options.clone(),
+                                taken: taken.clone(),
+                                on_manage_units: move |_| managing.set(Some(ManageTab::Units)),
+                                on_add: move |mut line: RecipeLine| {
+                                    line.id = next_id();
+                                    next_id += 1;
+                                    lines.write().push(line);
+                                },
                             }
                         }
                     }
@@ -520,26 +756,58 @@ pub fn AddRecipeDialog(
                         }
                     }
                 }
-                if !missing.is_empty() {
-                    p { class: "mr-save-reasons",
-                        "To save a recipe, check "
-                        {missing.join(", ")}
-                        "."
-                    }
-                }
                 div { class: "mr-dialog-foot",
-                    Button {
-                        variant: ButtonVariant::Outline,
-                        disabled: busy || !can_keep || editing_id().is_some(),
-                        loading: saving_draft(),
-                        onclick: keep,
-                        "Save for later"
+                    if complete {
+                        Button {
+                            size: Size::Lg,
+                            full_width: true,
+                            disabled: busy,
+                            loading: saving,
+                            onclick: save,
+                            "Save recipe"
+                        }
+                    } else if started {
+                        Button {
+                            size: Size::Lg,
+                            full_width: true,
+                            disabled: busy || !can_keep || editing_id().is_some(),
+                            loading: saving_draft(),
+                            onclick: move |_| store.call(true),
+                            "Done for now"
+                        }
                     }
-                    Button {
-                        disabled: busy || !missing.is_empty(),
-                        loading: saving,
-                        onclick: save,
-                        "Save recipe"
+                    div { class: "mr-recipe-dialog__links",
+                        button {
+                            r#type: "button",
+                            class: "mr-textlink",
+                            aria_expanded: paste_open(),
+                            onclick: move |_| paste_open.toggle(),
+                            if paste_open() {
+                                "Hide paste box"
+                            } else {
+                                "Paste ingredient lines"
+                            }
+                        }
+                        button {
+                            r#type: "button",
+                            class: "mr-textlink",
+                            aria_expanded: composing(),
+                            onclick: move |_| composing.toggle(),
+                            if composing() {
+                                "Done adding"
+                            } else {
+                                "Add one ingredient"
+                            }
+                        }
+                        if complete {
+                            button {
+                                r#type: "button",
+                                class: "mr-textlink",
+                                disabled: busy,
+                                onclick: move |_| store.call(true),
+                                "Save for later"
+                            }
+                        }
                     }
                 }
             }
@@ -578,12 +846,23 @@ pub fn AddRecipeDialog(
 
         if confirm_discard() {
             ConfirmDialog {
-                title: "Discard this recipe?".to_string(),
+                title: (if draft_key().is_some() {
+                    "Discard your changes?"
+                } else {
+                    "Discard this recipe?"
+                })
+                    .to_string(),
                 confirm_label: "Discard".to_string(),
                 danger: true,
                 on_confirm: move |_| on_close.call(()),
                 on_cancel: move |_| confirm_discard.set(false),
-                Text { "You've started filling it in. Closing now loses what you've entered." }
+                Text {
+                    if draft_key().is_some() {
+                        "Your saved draft stays in Saved ideas. Changes since then will be lost."
+                    } else {
+                        "You've started filling it in. Closing now loses what you've entered."
+                    }
+                }
             }
         }
     }

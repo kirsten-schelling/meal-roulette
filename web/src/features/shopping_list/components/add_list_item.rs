@@ -1,4 +1,4 @@
-use crate::components::ui::{Button, ButtonVariant, ComboOption, Combobox, Picker, Size};
+use crate::components::ui::{ComboOption, Combobox, Picker};
 use crate::features::ingredient::hooks::use_ingredient::use_get_ingredients;
 use crate::features::shopping_list::hooks::use_shopping_items::use_shopping_items;
 use dioxus::prelude::*;
@@ -106,7 +106,7 @@ pub fn AddListItem(
     rsx! {
         div { class: "mr-shop-entry",
             form {
-                class: "mr-addcustom",
+                class: "mr-addcustom mr-entry",
                 onsubmit: move |e| {
                     e.prevent_default();
                     submit.call(chosen.clone());
@@ -121,12 +121,10 @@ pub fn AddListItem(
                 }
                 // Pressing Add must not take focus from the field, or the phone keyboard closes.
                 span { onmousedown: move |e| e.prevent_default(),
-                    Button {
-                        variant: ButtonVariant::Solid,
-                        size: Size::Lg,
-                        loading: busy(),
-                        disabled: picker.read().query.trim().is_empty(),
-                        submit: true,
+                    button {
+                        r#type: "submit",
+                        class: "mr-textlink mr-entry__go",
+                        disabled: busy() || picker.read().query.trim().is_empty(),
                         "Add"
                     }
                 }

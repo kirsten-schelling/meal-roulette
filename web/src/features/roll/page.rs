@@ -55,11 +55,13 @@ pub fn Roll() -> Element {
     let navigator = use_navigator();
 
     let mut settings = use_signal(RollSettings::initial);
+    let baseline = use_signal(|| None as Option<RollSettings>);
+    let mut resetting = use_signal(|| false);
+    let reset_to = baseline().unwrap_or_else(RollSettings::initial);
     // An empty seed means random.
     let mut seed = use_signal(String::new);
 
     let mut rules_open = use_signal(|| false);
-    let mut advanced_open = use_signal(|| false);
 
     let mut shown = use_signal(|| None as Option<Shown>);
     let mut roll_error = use_signal(|| None as Option<RollFailure>);
@@ -358,79 +360,104 @@ pub fn Roll() -> Element {
     rsx! {
         div { class: "mr-page mr-roll",
             div { class: "mr-roll__options",
-            RollHero {
-                days: days,
-                on_days: move |n: u32| settings.write().num_days = n.to_string(),
-                spinning: rolling(),
-                PresetBar { settings }
-            }
-            if let Some(Err(_)) = tags() {
-                Alert { tone: Tone::Red, title: "Couldn’t load tags",
-                    Button { variant: ButtonVariant::Outline, onclick: move |_| tags.restart(), "Try again" }
+                RollHero {
+                    days,
+                    on_days: move |n: u32| settings.write().num_days = n.to_string(),
+                    spinning: rolling(),
                 }
-            }
-            QuickTags { settings, tags: tag_options() }
-            RulesPanel {
-                settings,
-                choices,
-                open: rules_open(),
-                ontoggle: move |open| rules_open.set(open),
-                load_error,
-            }
-            Collapsible {
-                title: "Advanced".to_string(),
-                summary: (if invalid_seed { "Check the seed" } else { "Roll seed" }).to_string(),
-                open: advanced_open(),
-                ontoggle: move |open| advanced_open.set(open),
-                div { class: "mr-roll__seed",
-                    Input {
-                        label: "Seed (optional)".to_string(),
-                        inputmode: "numeric".to_string(),
-                        signed: true,
-                        error: invalid_seed.then(|| "Enter a whole number that fits in a signed 64-bit seed or leave it blank.".to_string()),
-                        value: seed(),
-                        placeholder: "Random".to_string(),
-                        oninput: move |e: FormEvent| seed.set(e.value()),
+                PresetBar { settings, baseline,
+                    if let Some(Err(_)) = tags() {
+                        Alert { tone: Tone::Red, title: "Couldn’t load tags",
+                            Button {
+                                variant: ButtonVariant::Outline,
+                                onclick: move |_| tags.restart(),
+                                "Try again"
+                            }
+                        }
+                    }
+                    QuickTags {
+                        settings,
+                        tags: tag_options(),
+                        edited: settings() != reset_to,
+                        on_reset: move |_| resetting.set(true),
+                    }
+                    RulesPanel {
+                        settings,
+                        choices,
+                        open: rules_open(),
+                        ontoggle: move |open| rules_open.set(open),
+                        load_error,
+                        warning: invalid_seed.then(|| "Check the seed".to_string()),
+                        div { class: "mr-roll__seed",
+                            Input {
+                                label: "Seed (optional)".to_string(),
+                                inputmode: "numeric".to_string(),
+                                signed: true,
+                                error: invalid_seed
+                                    .then(|| {
+                                        "Enter a whole number that fits in a signed 64-bit seed or leave it blank."
+                                            .to_string()
+                                    }),
+                                value: seed(),
+                                placeholder: "Random".to_string(),
+                                oninput: move |e: FormEvent| seed.set(e.value()),
+                            }
+                        }
+                        Text { small: true, muted: true,
+                            "Use a past roll’s seed to repeat it with the same rules."
+                        }
                     }
                 }
-                Text { "Use a past roll’s seed to repeat it with the same rules." }
-            }
+                if resetting() {
+                    ConfirmDialog {
+                        title: "Reset this roll?".to_string(),
+                        confirm_label: "Reset".to_string(),
+                        on_confirm: move |_| {
+                            settings.set(reset_to.clone());
+                            resetting.set(false);
+                        },
+                        on_cancel: move |_| resetting.set(false),
+                        Text { "Discard edits to the rules and dinner count. Saved presets stay the same." }
+                    }
+                }
 
-            if !conflicts.is_empty() {
-                ConflictAlert {
-                    conflicts: conflicts.clone(),
-                    on_loosen: {
-                        let conflicts = conflicts.clone();
-                        move |_| {
-                            let rules: Vec<_> = conflicts.iter().flat_map(|c| c.rules.clone()).collect();
-                            settings.write().make_nice_to_have(&rules);
-                        }
-                    },
+                if !conflicts.is_empty() {
+                    ConflictAlert {
+                        conflicts: conflicts.clone(),
+                        on_loosen: {
+                            let conflicts = conflicts.clone();
+                            move |_| {
+                                let rules: Vec<_> = conflicts.iter().flat_map(|c| c.rules.clone()).collect();
+                                settings.write().make_nice_to_have(&rules);
+                            }
+                        },
+                    }
                 }
-            }
-            if let Some((message, fixes)) = shortage {
-                Alert { tone: Tone::Amber, title: "Not enough recipes for this week".to_string(),
-                    p { class: "mr-alert__text", "{message}" }
-                    FixButtons { fixes, on_fix: apply_fix }
+                if let Some((message, fixes)) = shortage {
+                    Alert {
+                        tone: Tone::Amber,
+                        title: "Not enough recipes for this week".to_string(),
+                        p { class: "mr-alert__text", "{message}" }
+                        FixButtons { fixes, on_fix: apply_fix }
+                    }
                 }
-            }
-            if let Some(failure) = roll_error() {
-                RollErrorAlert {
-                    message: failure.message,
-                    fixes: if failure.rules_unmet { settings.read().failure_fixes(failure.pins_sent) } else { Vec::new() },
-                    on_fix: apply_fix,
-                    on_dismiss: move |_| roll_error.set(None),
+                if let Some(failure) = roll_error() {
+                    RollErrorAlert {
+                        message: failure.message,
+                        fixes: if failure.rules_unmet { settings.read().failure_fixes(failure.pins_sent) } else { Vec::new() },
+                        on_fix: apply_fix,
+                        on_dismiss: move |_| roll_error.set(None),
+                    }
                 }
-            }
 
-            RollBar {
-                days: days(),
-                rolling: rolling(),
-                disabled: !can_roll || keeping() || rerolling().is_some(),
-                on_roll: do_roll,
-                note: note_text,
-                note_warns: note_warns.unwrap_or(false),
-            }
+                RollBar {
+                    days: days(),
+                    rolling: rolling(),
+                    disabled: !can_roll || keeping() || rerolling().is_some(),
+                    on_roll: do_roll,
+                    note: note_text,
+                    note_warns: note_warns.unwrap_or(false),
+                }
             }
 
             if let Some(current) = shown() {

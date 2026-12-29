@@ -263,11 +263,12 @@ pub async fn drafts(pool: &PgPool) -> Result<Vec<RecipeDraft>, sqlx::Error> {
     ).fetch_all(pool).await
 }
 
+/// Returns the id and revision to pass as `previous` on the next save.
 pub async fn save_draft(
     pool: &PgPool,
     previous: Option<(Uuid, i32)>,
     content: serde_json::Value,
-) -> Result<(), sqlx::Error> {
+) -> Result<(Uuid, i32), sqlx::Error> {
     let home = household::repository::default_household(pool).await?;
     if let Some((id, revision)) = previous {
         sqlx::query_scalar!(
@@ -280,16 +281,17 @@ pub async fn save_draft(
         )
         .fetch_one(pool)
         .await?;
+        Ok((id, revision + 1))
     } else {
-        sqlx::query_scalar!(
+        let id = sqlx::query_scalar!(
             "INSERT INTO recipe_draft (household_id, content) VALUES ($1, $2) RETURNING id",
             home.id,
             content
         )
         .fetch_one(pool)
         .await?;
+        Ok((id, 1))
     }
-    Ok(())
 }
 
 pub async fn remove_draft<'e, E: sqlx::PgExecutor<'e>>(
@@ -571,17 +573,19 @@ mod tests {
 
     #[sqlx::test(migrations = "./migrations")]
     async fn drafts_are_separate_until_the_recipe_is_saved(pool: PgPool) {
-        save_draft(&pool, None, serde_json::json!({"title": "Pasta"}))
+        let first = save_draft(&pool, None, serde_json::json!({"title": "Pasta"}))
             .await
             .unwrap();
         assert!(list(&pool).await.unwrap().is_empty());
         let draft = drafts(&pool).await.unwrap().pop().unwrap();
         let key = Some((draft.id, draft.revision));
-        save_draft(&pool, key, serde_json::json!({"title": "Pasta with peas"}))
+        assert_eq!(key, Some(first));
+        let second = save_draft(&pool, key, serde_json::json!({"title": "Pasta with peas"}))
             .await
             .unwrap();
         assert!(save_draft(&pool, key, serde_json::json!({})).await.is_err());
         let draft = drafts(&pool).await.unwrap().pop().unwrap();
+        assert_eq!((draft.id, draft.revision), second);
         let mut recipe = new_recipe(None, None);
         recipe.from_draft = Some((draft.id, draft.revision));
         recipe.servings = 0;

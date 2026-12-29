@@ -32,6 +32,26 @@ pub struct ImportChoice {
     pub suggestion: Option<MatchSuggestion>,
     pub as_new: ImportedLine,
     pub matched: bool,
+    /// The user has looked at this line and settled it.
+    #[serde(default)]
+    pub reviewed: bool,
+}
+
+impl RecipeLine {
+    /// Why an imported line should be looked at before saving, or `None` when it is settled.
+    pub fn review_reason(&self) -> Option<String> {
+        let import = self.import.as_ref().filter(|i| !i.reviewed)?;
+        if let Some(candidate) = import.suggestion.as_ref().filter(|_| !import.matched) {
+            return Some(format!("Match to {}?", candidate.line.name));
+        }
+        if import.as_new.qty.is_some() && self.qty.is_empty() {
+            return Some("Check the amount".to_string());
+        }
+        if self.note.starts_with("also ") || self.note.contains("; also ") {
+            return Some("Listed twice · Check the total amount".to_string());
+        }
+        None
+    }
 }
 
 /// A single row in the "In this recipe" list: a read view with Edit/× actions,
