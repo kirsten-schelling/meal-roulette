@@ -45,20 +45,19 @@ jobs:
       - name: Prettier
         run: npx prettier@3.3.3 --check .
 
-  publish:
+  deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: check
-    permissions:
-      contents: read
-      packages: write
     runs-on: ubuntu-latest
-    env:
-      REPOSITORY: ghcr.io/${{ github.repository }}
+    concurrency: deploy
     steps:
       - uses: actions/checkout@v4
-      - run: docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --tag "$REPOSITORY:$GITHUB_SHA" --tag "$REPOSITORY:latest" .
-      - run: |
-          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker push --all-tags "$REPOSITORY"
+      - run: docker build --tag meal-roulette .
+      - name: Deploy
+        run: |
+          curl -fsSL https://github.com/superfly/flyctl/releases/download/v0.5.10/flyctl_0.5.10_Linux_x86_64.tar.gz | sudo tar -xz -C /usr/local/bin flyctl
+          docker cp "$(docker create meal-roulette):/meal-roulette/." - > app.tar
+          gzip app.tar
+          flyctl ssh console --app meal-roulette --command "/hub/install.sh meal-roulette" < app.tar.gz
         env:
-          TOKEN: ${{ github.token }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
