@@ -1,4 +1,4 @@
-//! Whether the recipes page shows cards or the table. The choice lives in
+//! Whether the recipes page shows a list or the table. The choice lives in
 //! `localStorage`; it is read once the app runs in the browser so the server
 //! render and the first client render agree.
 
@@ -9,20 +9,21 @@ const STORAGE_KEY: &str = "mr-recipe-view";
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum RecipeView {
     Table,
-    Cards,
+    List,
 }
 
 impl RecipeView {
     fn stored(self) -> &'static str {
         match self {
             RecipeView::Table => "table",
-            RecipeView::Cards => "cards",
+            // Stored before the cards became rows, so a saved choice still counts.
+            RecipeView::List => "cards",
         }
     }
 
     fn from_stored(value: &str) -> RecipeView {
         match value {
-            "cards" => RecipeView::Cards,
+            "cards" => RecipeView::List,
             _ => RecipeView::Table,
         }
     }

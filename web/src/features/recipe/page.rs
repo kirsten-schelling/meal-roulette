@@ -1,12 +1,11 @@
 use crate::components::difficulty_badge::DifficultyBadge;
 use crate::components::ui::{
-    Alert, Badge, Button, ButtonVariant, CellAlign, Column, ConfirmDialog, DataTable, FilterField,
-    Heading, Icon, IconButton, IconName, SearchBar, Size, Spinner, Text, Tone,
+    ActionMenu, ActionMenuItem, Alert, Badge, Button, ButtonVariant, CellAlign, Chip, Column,
+    ConfirmDialog, DataTable, FilterField, Heading, Icon, IconButton, IconName, SearchBar, Size,
+    Spinner, Text, Tone,
 };
 use crate::features::recipe::components::add_recipe_dialog::SavedIdea;
-use crate::features::recipe::components::{
-    AddRecipeDialog, BulkRecipeDialog, RecipeCard, ViewToggle,
-};
+use crate::features::recipe::components::{AddRecipeDialog, BulkRecipeDialog, RecipeRow};
 use crate::features::recipe::filter::{
     matching, CUISINE, DIFFICULTY, HEALTHINESS, MAX_TIME, PROTEIN, SERVINGS, TAG,
 };
@@ -18,7 +17,6 @@ use crate::features::recipe::selection::{ids_at, rows_of, ticked};
 use crate::features::roll::settings::DEFAULT_NUM_DAYS;
 use crate::hooks::use_toast::use_toast;
 use crate::hooks::use_today::use_today;
-use crate::models::date_label;
 use crate::models::error_message;
 use crate::router::Route;
 use dioxus::prelude::*;
@@ -28,6 +26,9 @@ use uuid::Uuid;
 
 /// Recipes needed to roll a first week: one per day of the roll page's default.
 const FIRST_WEEK_RECIPES: usize = DEFAULT_NUM_DAYS;
+
+/// How many recipes "Try something different" offers at a time.
+const IDEAS: usize = 3;
 
 /// How many tags a table row shows before summarising the rest as "+N".
 const TAGS_SHOWN: usize = 3;
@@ -72,12 +73,12 @@ pub fn Recipes() -> Element {
     let mut quick = QUICK.resolve();
     let mut overdue = OVERDUE.resolve();
     let today = use_today();
-    let mut suggestions = use_signal(|| None::<usize>);
+    let mut idea_count = use_signal(|| IDEAS);
     let mut drafts = use_get_recipe_drafts();
     let mut resuming = use_signal(|| None::<SavedIdea>);
     let mut discarding = use_signal(|| None::<SavedIdea>);
     let mut removing = use_signal(|| false);
-    // Ticked recipes by id, shared by the table and the cards.
+    // Ticked recipes by id, shared by the table and the list.
     let mut selection = use_signal(HashSet::<Uuid>::new);
     let mut selecting = use_signal(|| false);
     // The recipes in the bulk edit dialog; empty = no dialog.
@@ -175,7 +176,7 @@ pub fn Recipes() -> Element {
     let columns: Vec<Column<RecipeOverview>> = vec![
         Column::new("Title", |r: &RecipeOverview| {
             rsx! {
-                span { class: "mr-cell-strong", "{r.recipe.title}" }
+                span { class: "mr-cell-strong mr-recipe-title", "{r.recipe.title}" }
             }
         }),
         Column::new("Cuisine", |r: &RecipeOverview| muted_or(&r.cuisine)),
@@ -245,7 +246,7 @@ pub fn Recipes() -> Element {
             parts.push("Under 30 min".to_string());
         }
         if overdue() {
-            parts.push("Not cooked in 4 weeks".to_string());
+            parts.push("Not cooked lately".to_string());
         }
         parts.join(", ")
     };
@@ -264,29 +265,27 @@ pub fn Recipes() -> Element {
         Some(Err(e)) => draft_error = Some(error_message(&e)),
         None => {}
     }
+    let shown_count = visible.read().len();
     let mut picks = Vec::new();
-    if let Some(start) = suggestions() {
+    if query().trim().is_empty() && !selecting() && shown_count > IDEAS {
         picks = visible();
         picks.sort_by_key(|row| row.last_cooked);
-        if !picks.is_empty() {
-            let offset = start % picks.len();
-            picks.rotate_left(offset);
-            picks.truncate(3);
-        }
+        picks.truncate(idea_count());
     }
+    let list_view = view.get() == RecipeView::List;
     rsx! {
         div { class: "mr-page",
             // ── Header: titles on the left, the add button on the right.
             div { class: "mr-pagehead",
                 div { class: "mr-pagehead__titles",
                     Heading { level: 1, "Recipes" }
-                    Text { muted: true, "{total} ready to roll" }
                 }
-                Button {
-                    variant: ButtonVariant::Solid,
+                button {
+                    r#type: "button",
+                    class: "mr-textlink",
+                    aria_label: "Add recipe",
                     onclick: move |_| adding.set(true),
-                    Icon { name: IconName::Plus }
-                    "Add recipe"
+                    "+ Add"
                 }
             }
 
@@ -326,8 +325,8 @@ pub fn Recipes() -> Element {
                 Alert { tone: Tone::Red, title: "Couldn’t load saved ideas", "{msg}" }
             }
             if !ideas.is_empty() {
-                details { class: "mr-card mr-recipe-extra",
-                    summary { "Saved ideas ({ideas.len()})" }
+                details { class: "mr-recipe-more",
+                    summary { "Saved ideas · {ideas.len()}" }
                     for idea in ideas {
                         div { class: "mr-saved-idea", key: "{idea.key.0}",
                             strong { "{idea.label}" }
@@ -388,6 +387,7 @@ pub fn Recipes() -> Element {
                     on_close: move |_| {
                         adding.set(false);
                         resuming.set(None);
+                        drafts.restart();
                     },
                     on_saved: move |_| {
                         recipes.restart();
@@ -398,131 +398,53 @@ pub fn Recipes() -> Element {
                 }
             }
 
-            // ── Combined search + filter bar. Free text plus filter chips added
-            //    from the "+" menu. The generic SearchBar owns the interaction;
-            //    the page supplies the recipe-specific filter types and applies them.
             div { class: "mr-page__filters",
-                div { class: "mr-page__searchrow",
-                    SearchBar {
-                        placeholder: "Search by name or ingredient",
-                        initial_query: query(),
-                        initial_filters: chips(),
-                        filters: vec![
-                            FilterField::new(TAG, "e.g. Vegetarian"),
-                            FilterField::new(CUISINE, "e.g. Thai"),
-                            FilterField::new(PROTEIN, "e.g. Chicken"),
-                            FilterField::new(DIFFICULTY, "1–5, or a range like 2-4"),
-                            FilterField::new(MAX_TIME, "minutes"),
-                            FilterField::new(SERVINGS, "e.g. 4"),
-                            FilterField::new(HEALTHINESS, "1–5, or a range like 3-5"),
-                        ],
-                        onquery: move |q: String| query.set(q),
-                        onfilters: move |list: Vec<String>| chips.set(list),
-                        reset: search_reset(),
-                    }
-                    ViewToggle {
-                        view: view.get(),
-                        on_change: move |next: RecipeView| {
-                            if next == RecipeView::Cards && !selection.read().is_empty() {
-                                selecting.set(true);
-                            }
-                            view.set(next);
-                        },
-                    }
-                    if view.get() == RecipeView::Cards {
-                        Button {
-                            variant: ButtonVariant::Outline,
-                            size: Size::Sm,
-                            onclick: move |_| {
-                                if selecting() {
-                                    selection.set(HashSet::new());
-                                }
-                                selecting.set(!selecting());
-                            },
-                            if selecting() {
-                                "Done"
-                            } else {
-                                "Select"
-                            }
+                SearchBar {
+                    placeholder: "Search by name or ingredient",
+                    initial_query: query(),
+                    initial_filters: chips(),
+                    filters: vec![
+                        FilterField::new(TAG, "e.g. Vegetarian"),
+                        FilterField::new(CUISINE, "e.g. Thai"),
+                        FilterField::new(PROTEIN, "e.g. Chicken"),
+                        FilterField::new(DIFFICULTY, "1–5, or a range like 2-4"),
+                        FilterField::new(MAX_TIME, "minutes"),
+                        FilterField::new(SERVINGS, "e.g. 4"),
+                        FilterField::new(HEALTHINESS, "1–5, or a range like 3-5"),
+                    ],
+                    onquery: move |q: String| query.set(q),
+                    onfilters: move |list: Vec<String>| chips.set(list),
+                    reset: search_reset(),
+                    quick: rsx! {
+                        Chip {
+                            label: "Under 30 min",
+                            active: quick(),
+                            onclick: move |_| quick.toggle(),
                         }
-                    }
+                        Chip {
+                            label: "Not cooked lately",
+                            active: overdue(),
+                            onclick: move |_| overdue.toggle(),
+                        }
+                    },
                 }
             }
 
-            div { class: "mr-recipe-quick",
-                Button {
-                    size: Size::Sm,
-                    variant: if quick() { ButtonVariant::Solid } else { ButtonVariant::Outline },
-                    onclick: move |_| quick.toggle(),
-                    if quick() {
-                        "✓ "
-                    }
-                    "Under 30 min"
-                }
-                Button {
-                    size: Size::Sm,
-                    disabled: today().is_none(),
-                    variant: if overdue() { ButtonVariant::Solid } else { ButtonVariant::Outline },
-                    onclick: move |_| overdue.toggle(),
-                    if overdue() {
-                        "✓ "
-                    }
-                    "Not cooked in 4 weeks"
-                }
-                if !visible.read().is_empty() {
-                    Button {
-                        size: Size::Sm,
-                        variant: ButtonVariant::Outline,
-                        onclick: move |_| suggestions.set(if suggestions().is_none() { Some(0) } else { None }),
-                        if suggestions().is_some() {
-                            "Hide ideas"
-                        } else {
-                            "Suggest dinner"
-                        }
-                    }
-                }
-                if !query().trim().is_empty() {
-                    form {
-                        method: "get",
-                        action: "https://www.google.com/search",
-                        target: "_blank",
-                        "rel": "noopener noreferrer",
-                        input {
-                            r#type: "hidden",
-                            name: "q",
-                            value: format!("{} recipes", query().trim()),
-                        }
-                        button {
-                            class: "mr-btn mr-btn--ghost mr-btn--sm",
-                            r#type: "submit",
-                            "Find recipes online ↗"
-                        }
-                    }
-                }
-            }
             if !picks.is_empty() {
-                section { class: "mr-card mr-recipe-extra",
-                    Heading { level: 3, "Try something different" }
-                    for row in picks {
-                        Link {
-                            class: "mr-recipe-pick",
-                            to: Route::RecipePage {
-                                id: row.recipe.id,
-                            },
-                            strong { "{row.recipe.title}" }
-                            if let Some(date) = row.last_cooked {
-                                span { "Last cooked {date_label(date)}" }
-                            } else {
-                                span { "Never cooked" }
-                            }
-                        }
+                section { class: "mr-recipe-ideas",
+                    div { class: "mr-linesection",
+                        h2 { "Try something different" }
+                        span { "{picks.len()} ideas" }
                     }
-                    if visible.read().len() > 3 {
-                        Button {
-                            variant: ButtonVariant::Outline,
-                            size: Size::Sm,
-                            onclick: move |_| suggestions.set(Some(suggestions().unwrap_or_default() + 3)),
-                            "Show 3 more"
+                    for row in picks.iter() {
+                        RecipeRow { key: "{row.recipe.id}", overview: row.clone() }
+                    }
+                    if visible.read().len() > picks.len() {
+                        button {
+                            r#type: "button",
+                            class: "mr-textlink",
+                            onclick: move |_| idea_count += IDEAS,
+                            "Show {IDEAS} more"
                         }
                     }
                 }
@@ -585,7 +507,44 @@ pub fn Recipes() -> Element {
                 }
             }
 
-            // ── The table, driven by the resource's three states.
+            if shown_count > 0 {
+                div { class: "mr-linesection",
+                    h2 {
+                        if filtering {
+                            "Results"
+                        } else {
+                            "All recipes"
+                        }
+                    }
+                    span { "{shown_count}" }
+                    if selecting() && list_view {
+                        button {
+                            r#type: "button",
+                            class: "mr-textlink",
+                            onclick: move |_| {
+                                selection.set(HashSet::new());
+                                selecting.set(false);
+                            },
+                            "Done"
+                        }
+                    }
+                    ActionMenu { label: "More recipe list actions",
+                        if list_view {
+                            ActionMenuItem { onclick: move |_| selecting.set(true), "Select recipes" }
+                            ActionMenuItem { onclick: move |_| view.set(RecipeView::Table), "Table view" }
+                        } else {
+                            ActionMenuItem {
+                                onclick: move |_| {
+                                    selecting.set(!selection.read().is_empty());
+                                    view.set(RecipeView::List);
+                                },
+                                "List view"
+                            }
+                        }
+                    }
+                }
+            }
+
             match &*recipes.read() {
                 None => rsx! {
                     div { class: "mr-tablepanel mr-tablestate", Spinner {} }
@@ -613,11 +572,11 @@ pub fn Recipes() -> Element {
                         }
                     }
                 },
-                Some(Ok(_)) if view.get() == RecipeView::Cards && !visible.read().is_empty() => {
+                Some(Ok(_)) if list_view && shown_count > 0 => {
                     rsx! {
-                        div { class: "mr-recipegrid", aria_live: "polite",
+                        div { aria_live: "polite",
                             for overview in visible() {
-                                RecipeCard {
+                                RecipeRow {
                                     key: "{overview.recipe.id}",
                                     selecting: selecting(),
                                     selected: selection.read().contains(&overview.recipe.id),
@@ -644,6 +603,21 @@ pub fn Recipes() -> Element {
                         }
                     }
                 },
+            }
+            if !query().trim().is_empty() {
+                form {
+                    class: "mr-recipe-online",
+                    method: "get",
+                    action: "https://www.google.com/search",
+                    target: "_blank",
+                    "rel": "noopener noreferrer",
+                    input {
+                        r#type: "hidden",
+                        name: "q",
+                        value: format!("{} recipes", query().trim()),
+                    }
+                    button { class: "mr-textlink", r#type: "submit", "Find recipes online ↗" }
+                }
             }
         }
     }

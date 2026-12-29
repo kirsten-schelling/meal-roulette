@@ -1,6 +1,6 @@
 use crate::components::ui::{
     ActionMenu, ActionMenuItem, Alert, Button, ButtonVariant, ComboOption, ConfirmDialog, Heading,
-    Icon, IconName, Spinner, Text, Tone,
+    Icon, IconName, Size, Spinner, Text, Tone,
 };
 use crate::features::ingredient::hooks::use_ingredient::use_get_ingredients;
 use crate::features::library::components::{ManageListsDialog, ManageTab};
@@ -21,8 +21,20 @@ use crate::hooks::use_toast::use_toast;
 use crate::models::{amount_label, date_label, difficulty_label, error_message};
 use crate::router::Route;
 use dioxus::prelude::*;
-use domain::recipe_ingredient::RecipeIngredientEntry;
+use domain::recipe_ingredient::{RecipeIngredient, RecipeIngredientEntry};
 use uuid::Uuid;
+
+/// The preparation note and "Optional" under an ingredient. Some imported notes kept the
+/// comma that followed the ingredient's name on the original page.
+fn about_line(line: &RecipeIngredient) -> Option<String> {
+    let note = line.note.as_deref().unwrap_or_default();
+    let note = note.trim_start_matches([',', ' ']).trim();
+    let parts: Vec<&str> = [note, if line.is_optional { "Optional" } else { "" }]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
 
 #[component]
 pub fn RecipePage(id: Uuid) -> Element {
@@ -149,40 +161,43 @@ pub fn RecipePage(id: Uuid) -> Element {
 
     rsx! {
         div { class: "mr-page",
-            div { class: "mr-pagehead",
-                div { class: "mr-pagehead__titles",
-                    Link { to: Route::Recipes {}, class: "mr-backlink",
-                        Icon { name: IconName::ArrowLeft }
-                        "Recipes"
-                    }
-                    if editing() {
-                        {editor.title(&loaded.overview)}
-                    } else {
-                        Heading { level: 1, "{recipe.title}" }
-                    }
-                    Text { "{summary}" }
+            div { class: "mr-recipe-bar",
+                Link { to: Route::Recipes {}, class: "mr-backlink",
+                    Icon { name: IconName::ArrowLeft }
+                    "Recipes"
                 }
-                div { class: "mr-pagehead__actions",
-                    Button { onclick: move |_| cooking.set(true),
-                        Icon { name: IconName::ChefHat }
-                        "Cook"
+                button {
+                    r#type: "button",
+                    class: "mr-textlink",
+                    onclick: move |_| editing.toggle(),
+                    if editing() {
+                        "Done"
+                    } else {
+                        "Edit"
                     }
+                }
+                ActionMenu { label: "More recipe actions".to_string(),
+                    ActionMenuItem { onclick: move |_| copying.set(true), "Make a copy" }
+                    ActionMenuItem {
+                        danger: true,
+                        onclick: move |_| confirm_delete.set(true),
+                        "Delete"
+                    }
+                }
+            }
+            div { class: "mr-recipe-head",
+                if editing() {
+                    {editor.title(&loaded.overview)}
+                } else {
+                    Heading { level: 1, "{recipe.title}" }
+                }
+                Text { muted: true, "{summary}" }
+                if !editing() {
                     Button {
-                        variant: ButtonVariant::Outline,
-                        onclick: move |_| editing.toggle(),
-                        if editing() {
-                            "Done editing"
-                        } else {
-                            "Edit"
-                        }
-                    }
-                    ActionMenu { label: "More recipe actions".to_string(),
-                        ActionMenuItem { onclick: move |_| copying.set(true), "Make a copy" }
-                        ActionMenuItem {
-                            danger: true,
-                            onclick: move |_| confirm_delete.set(true),
-                            "Delete"
-                        }
+                        size: Size::Lg,
+                        full_width: true,
+                        onclick: move |_| cooking.set(true),
+                        "Cook"
                     }
                 }
             }
@@ -237,26 +252,23 @@ pub fn RecipePage(id: Uuid) -> Element {
                     }
                 }
             } else {
-                section { class: "mr-card mr-recipe-read",
-                    div { class: "mr-card__header",
-                        Heading { level: 2, "Ingredients ({line_count})" }
+                section { class: "mr-recipe-read",
+                    div { class: "mr-linesection",
+                        h2 { "Ingredients" }
                         if line_count > 0 {
-                            AddToShop { recipe_id: recipe.id }
+                            AddToShop { recipe_id: recipe.id, link: true }
                         }
                     }
                     if line_count == 0 {
-                        div { class: "mr-card__body", "No ingredients yet. Choose Edit to add some." }
+                        p { "No ingredients yet. Choose Edit to add some." }
                     }
                     ul {
                         for line in &loaded.ingredients {
                             li { key: "{line.id}",
                                 div {
                                     strong { "{line.ingredient_name}" }
-                                    if let Some(note) = &line.note {
-                                        p { "{note}" }
-                                    }
-                                    if line.is_optional {
-                                        em { "Optional" }
+                                    if let Some(about) = about_line(line) {
+                                        p { "{about}" }
                                     }
                                 }
                                 if line.qty.is_some() {
@@ -268,14 +280,15 @@ pub fn RecipePage(id: Uuid) -> Element {
                 }
                 if let Some(link) = source.as_deref() {
                     a {
-                        class: "mr-backlink",
+                        class: "mr-recipe-more",
                         href: link,
                         target: "_blank",
                         rel: "noopener noreferrer",
-                        "Original recipe ↗"
+                        "Original recipe"
+                        span { aria_hidden: "true", "↗" }
                     }
                 }
-                details { class: "mr-card mr-recipe-extra",
+                details { class: "mr-recipe-more",
                     summary { "More details" }
                     if let Some(name) = &loaded.overview.protein {
                         p { "Main protein · {name}" }

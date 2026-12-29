@@ -8,7 +8,13 @@ use domain::roll::{Bound, Importance, RuleFamily};
 use uuid::Uuid;
 
 #[component]
-pub fn QuickTags(mut settings: Signal<RollSettings>, tags: Vec<(Uuid, String)>) -> Element {
+pub fn QuickTags(
+    mut settings: Signal<RollSettings>,
+    tags: Vec<(Uuid, String)>,
+    /// The roll differs from its preset, so it can be reset.
+    edited: bool,
+    on_reset: EventHandler<()>,
+) -> Element {
     const VISIBLE: usize = 4;
     let mut expanded = use_signal(|| false);
     let mut query = use_signal(String::new);
@@ -21,7 +27,7 @@ pub fn QuickTags(mut settings: Signal<RollSettings>, tags: Vec<(Uuid, String)>) 
         editing.set(None);
     };
     let current = settings();
-    if tags.is_empty() && current.tags.is_empty() {
+    if tags.is_empty() && current.tags.is_empty() && !edited {
         return rsx! {};
     }
     let filter = query().trim().to_lowercase();
@@ -38,16 +44,24 @@ pub fn QuickTags(mut settings: Signal<RollSettings>, tags: Vec<(Uuid, String)>) 
 
     rsx! {
         section { class: "mr-quicktags", aria_label: "Tag rules",
-            div { class: "mr-quicktags__head",
-                Heading { level: 2, "Tags" }
-                if tags.len() > VISIBLE {
-                    Button {
-                        variant: ButtonVariant::Ghost,
-                        onclick: move |_| {
-                            expanded.toggle();
-                            query.set(String::new());
-                        },
-                        if expanded() { "Done" } else { "All tags ({tags.len()})" }
+            if !tags.is_empty() {
+                div { class: "mr-linesection",
+                    h2 { "Tags" }
+                    if tags.len() > VISIBLE {
+                        button {
+                            r#type: "button",
+                            class: "mr-textlink",
+                            aria_expanded: expanded(),
+                            onclick: move |_| {
+                                expanded.toggle();
+                                query.set(String::new());
+                            },
+                            if expanded() {
+                                "Done"
+                            } else {
+                                "All tags ›"
+                            }
+                        }
                     }
                 }
             }
@@ -74,11 +88,15 @@ pub fn QuickTags(mut settings: Signal<RollSettings>, tags: Vec<(Uuid, String)>) 
                 }
             }
             div { class: "mr-quicktags__options",
-                for (id , label) in results.take(limit) {
+                for (id, label) in results.take(limit) {
                     {
                         let id = *id;
                         let name = label.clone();
-                        let existing = current.tags.iter().enumerate().find(|(_, r)| r.id == id)
+                        let existing = current
+                            .tags
+                            .iter()
+                            .enumerate()
+                            .find(|(_, r)| r.id == id)
                             .map(|(i, rule)| (i, rule.times, rule.bound, rule.importance));
                         rsx! {
                             Chip {
@@ -106,7 +124,7 @@ pub fn QuickTags(mut settings: Signal<RollSettings>, tags: Vec<(Uuid, String)>) 
                     }
                 }
             }
-            if current.tags.is_empty() {
+            if current.tags.is_empty() && !tags.is_empty() {
                 Text { "Pick a tag to prefer at least one dinner with it." }
             }
             if let Some((i, rule, _)) = removed().filter(|(_, _, after)| *after == current) {
@@ -122,14 +140,27 @@ pub fn QuickTags(mut settings: Signal<RollSettings>, tags: Vec<(Uuid, String)>) 
                     }
                 }
             }
-            if !current.tags.is_empty() {
-                Heading { level: 3, "This roll" }
-                Text { "The roller can skip a preference. It must meet every Must rule." }
+            if !current.tags.is_empty() || edited {
+                div { class: "mr-linesection",
+                    h2 { "This roll" }
+                    if edited {
+                        button {
+                            r#type: "button",
+                            class: "mr-textlink",
+                            onclick: move |_| on_reset.call(()),
+                            "Reset"
+                        }
+                    }
+                }
             }
             for rule in &current.tags {
                 {
                     let id = rule.id;
-                    let importance = if rule.importance == Importance::Required { "Must have" } else { "Prefer" };
+                    let importance = if rule.importance == Importance::Required {
+                        "Must have"
+                    } else {
+                        "Prefer"
+                    };
                     let noun = if rule.times == 1 { "dinner" } else { "dinners" };
                     rsx! {
                         div { class: "mr-quicktags__rule", key: "{id}",
@@ -137,8 +168,9 @@ pub fn QuickTags(mut settings: Signal<RollSettings>, tags: Vec<(Uuid, String)>) 
                                 strong { "{rule.name}" }
                                 span { "{importance} {bound_phrase(rule.bound)} {rule.times} {noun}" }
                             }
-                            Button {
-                                variant: ButtonVariant::Outline,
+                            button {
+                                r#type: "button",
+                                class: "mr-textlink",
                                 onclick: move |_| editing.set(Some(id)),
                                 "Edit"
                                 span { class: "mr-sr-only", " {rule.name} rule" }
@@ -158,10 +190,12 @@ pub fn QuickTags(mut settings: Signal<RollSettings>, tags: Vec<(Uuid, String)>) 
                         bound: rule.bound,
                         must: rule.importance == Importance::Required,
                         on_change: move |(times, bound, must)| {
-                            settings.write().set_rule(RuleFamily::Tag, i, times, bound, importance_for(must));
+                            settings
+                                .write()
+                                .set_rule(RuleFamily::Tag, i, times, bound, importance_for(must));
                         },
                     }
-                    Text { "Leave Must off to make this a preference." }
+                    Text { "Leave Must off to make this a preference, which the roller can skip." }
                     div { class: "mr-dialog-foot",
                         Button {
                             variant: ButtonVariant::Ghost,

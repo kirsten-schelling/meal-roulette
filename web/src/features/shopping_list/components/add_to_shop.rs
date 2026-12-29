@@ -6,10 +6,25 @@ use dioxus::prelude::*;
 use uuid::Uuid;
 
 #[component]
-pub fn AddToShop(plan_id: Option<Uuid>, recipe_id: Option<Uuid>) -> Element {
+pub fn AddToShop(
+    plan_id: Option<Uuid>,
+    recipe_id: Option<Uuid>,
+    /// A quiet text link, for a section heading.
+    #[props(default)]
+    link: bool,
+) -> Element {
     let mut open = use_signal(|| false);
     rsx! {
-        Button { onclick: move |_| open.set(true), "Add to shopping" }
+        if link {
+            button {
+                r#type: "button",
+                class: "mr-textlink",
+                onclick: move |_| open.set(true),
+                "Add to shop"
+            }
+        } else {
+            Button { onclick: move |_| open.set(true), "Add to shopping" }
+        }
         if open() {
             Preview {
                 plan_id,

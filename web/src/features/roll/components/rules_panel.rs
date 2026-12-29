@@ -12,6 +12,10 @@ pub fn RulesPanel(
     open: bool,
     ontoggle: EventHandler<bool>,
     #[props(optional)] load_error: Option<String>,
+    /// Replaces the summary when something inside needs fixing.
+    #[props(optional)]
+    warning: Option<String>,
+    children: Element,
 ) -> Element {
     let mut current = settings();
     current.tags.clear();
@@ -22,7 +26,7 @@ pub fn RulesPanel(
     rsx! {
         Collapsible {
             title: "More rules".to_string(),
-            summary: current.rules_summary(),
+            summary: warning.clone().unwrap_or_else(|| current.rules_summary()),
             open,
             ontoggle,
             if let Some(message) = load_error.clone() {
@@ -66,6 +70,7 @@ pub fn RulesPanel(
                 }
             }
             RuleBuilder { settings, choices }
+            {children}
         }
     }
 }

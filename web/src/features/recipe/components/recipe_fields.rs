@@ -245,14 +245,20 @@ impl RecipeForm {
         *self.baseline.read() != self.snapshot()
     }
 
-    /// The required fields still empty or invalid, in the order they appear.
+    /// The required fields still empty or invalid.
     pub fn missing(&self) -> Vec<String> {
+        let mut missing = self.missing_details();
+        if !(self.protein)().is_resolved() {
+            missing.push("A main protein".to_string());
+        }
+        missing
+    }
+
+    /// What `missing` lists, apart from the main protein.
+    pub fn missing_details(&self) -> Vec<String> {
         let mut missing = Vec::new();
         if (self.title)().trim().is_empty() {
             missing.push("A title".to_string());
-        }
-        if !(self.protein)().is_resolved() {
-            missing.push("A main protein".to_string());
         }
         let cuisine = (self.cuisine)();
         if !cuisine.is_resolved() && !cuisine.query.trim().is_empty() {
@@ -346,8 +352,7 @@ struct Parts {
     tags: Vec<domain::tag::TagEntry>,
 }
 
-/// The recipe's own details (everything but its ingredient lines). `children` render
-/// right under the title.
+/// The recipe's own details (everything but its ingredient lines).
 #[component]
 pub fn RecipeFields(
     form: RecipeForm,
@@ -355,7 +360,6 @@ pub fn RecipeFields(
     protein_options: Vec<ComboOption>,
     tag_options: Vec<ComboOption>,
     on_manage: EventHandler<ManageTab>,
-    children: Element,
 ) -> Element {
     let RecipeForm {
         mut title,
@@ -388,7 +392,6 @@ pub fn RecipeFields(
             oninput: move |e: FormEvent| title.set(e.value()),
             placeholder: "e.g. Pad Thai".to_string(),
         }
-        {children}
         div { class: "mr-form-grid",
             Combobox {
                 label: "Main protein".to_string(),
@@ -411,56 +414,51 @@ pub fn RecipeFields(
                 onblur: move |_| servings_touched.set(true),
                 error: servings_error,
             }
+            Rating {
+                label: "Difficulty".to_string(),
+                value: (difficulty() > 0).then_some(difficulty()),
+                on_clear: move |_| difficulty.set(0),
+                scale: RatingScale::HighIsBad,
+                onchange: move |n: i16| difficulty.set(n),
+            }
+            Input {
+                label: "Time (mins)".to_string(),
+                inputmode: "numeric".to_string(),
+                value: time_mins(),
+                oninput: move |e: FormEvent| {
+                    time_mins.set(e.value());
+                    time_touched.set(true);
+                },
+                onblur: move |_| time_touched.set(true),
+                placeholder: "e.g. 25".to_string(),
+                error: time_error,
+            }
+            Combobox {
+                label: "Cuisine".to_string(),
+                placeholder: "Search, or type a new one and press Enter…".to_string(),
+                options: cuisine_options.clone(),
+                picker: cuisine,
+                manage_label: "Manage cuisines…".to_string(),
+                on_manage: move |_| on_manage.call(ManageTab::Cuisines),
+            }
+            Rating {
+                label: "Healthiness".to_string(),
+                value: healthiness(),
+                scale: RatingScale::HighIsGood,
+                onchange: move |n: i16| healthiness.set(Some(n)),
+                on_clear: move |_| healthiness.set(None),
+            }
         }
-        details { class: "mr-recipe-extra",
-            summary { "Optional details · Time, difficulty, cuisine and more" }
-            div { class: "mr-form-grid",
-                Rating {
-                    label: "Difficulty".to_string(),
-                    value: (difficulty() > 0).then_some(difficulty()),
-                    on_clear: move |_| difficulty.set(0),
-                    scale: RatingScale::HighIsBad,
-                    onchange: move |n: i16| difficulty.set(n),
-                }
-                Input {
-                    label: "Time (mins)".to_string(),
-                    inputmode: "numeric".to_string(),
-                    value: time_mins(),
-                    oninput: move |e: FormEvent| {
-                        time_mins.set(e.value());
-                        time_touched.set(true);
-                    },
-                    onblur: move |_| time_touched.set(true),
-                    placeholder: "e.g. 25".to_string(),
-                    error: time_error,
-                }
-                Combobox {
-                    label: "Cuisine".to_string(),
-                    placeholder: "Search, or type a new one and press Enter…".to_string(),
-                    options: cuisine_options.clone(),
-                    picker: cuisine,
-                    manage_label: "Manage cuisines…".to_string(),
-                    on_manage: move |_| on_manage.call(ManageTab::Cuisines),
-                }
-                Rating {
-                    label: "Healthiness".to_string(),
-                    value: healthiness(),
-                    scale: RatingScale::HighIsGood,
-                    onchange: move |n: i16| healthiness.set(Some(n)),
-                    on_clear: move |_| healthiness.set(None),
-                }
-            }
-            TagPicker {
-                label: "Tags".to_string(),
-                options: tag_options.clone(),
-                selected: tags,
-                on_manage: move |_| on_manage.call(ManageTab::Tags),
-            }
-            CadencePicker {
-                label: "How often".to_string(),
-                min_weeks: min_gap_weeks,
-                max_weeks: max_gap_weeks,
-            }
+        TagPicker {
+            label: "Tags".to_string(),
+            options: tag_options.clone(),
+            selected: tags,
+            on_manage: move |_| on_manage.call(ManageTab::Tags),
+        }
+        CadencePicker {
+            label: "How often".to_string(),
+            min_weeks: min_gap_weeks,
+            max_weeks: max_gap_weeks,
         }
     }
 }

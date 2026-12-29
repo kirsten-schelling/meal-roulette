@@ -48,6 +48,9 @@ pub fn SearchBar(
     reset: u32,
     #[props(default)] initial_query: String,
     #[props(default)] initial_filters: Vec<String>,
+    /// Shortcut chips for a row under the bar. The `+` moves there too, as "Filters".
+    #[props(optional)]
+    quick: Option<Element>,
 ) -> Element {
     let mut chips = use_signal(|| initial_filters);
     let mut text = use_signal(|| initial_query);
@@ -99,9 +102,100 @@ pub fn SearchBar(
     } else if chips().is_empty() {
         placeholder.clone()
     } else if has_filters {
-        "Search, or + to add a filter…".to_string()
+        "Search…".to_string()
     } else {
         placeholder.clone()
+    };
+
+    let add_filter = rsx! {
+        if has_filters {
+            button {
+                r#type: "button",
+                class: if quick.is_some() { "mr-chip" } else { "mr-fsearch__add" },
+                aria_haspopup: "listbox",
+                aria_expanded: menu(),
+                aria_controls: "{menu_list_id}",
+                aria_activedescendant: menu_active_id,
+                aria_label: "Add a filter",
+                onclick: move |_| {
+                    let now = menu();
+                    menu.set(!now);
+                    if !now {
+                        menu_hl.set(Some(0));
+                    }
+                },
+                onkeydown: move |e: KeyboardEvent| {
+                    let key = e.key();
+                    if !menu() {
+                        if matches!(key, Key::ArrowDown | Key::ArrowUp) {
+                            e.prevent_default();
+                            menu.set(true);
+                            menu_hl.set(Some(0));
+                        }
+                        return;
+                    }
+                    match key {
+                        Key::Escape => {
+                            // only this menu closes, not a dialog around it
+                            e.stop_propagation();
+                            menu.set(false);
+                        }
+                        Key::Tab => menu.set(false),
+                        Key::Enter => {
+                            e.prevent_default();
+                            if let Some(i) = menu_hl_now {
+                                pick_filter.call(i);
+                            }
+                        }
+                        _ if is_nav_key(&key) => {
+                            e.prevent_default();
+                            let next = next_index(menu_hl_now, filter_count, &key);
+                            menu_hl.set(next);
+                            if let Some(i) = next {
+                                reveal(&option_id(&menu_base, i));
+                            }
+                        }
+                        _ => {}
+                    }
+                },
+                if quick.is_some() {
+                    "Filters"
+                } else {
+                    Icon { name: IconName::Plus }
+                }
+            }
+
+            if menu() {
+                div {
+                    class: "mr-sel__backdrop",
+                    onclick: move |_| menu.set(false),
+                }
+                div { class: "mr-fsearch__menu",
+                    div { class: "mr-fsearch__menu-head", "Filter by" }
+                    div {
+                        id: "{menu_list_id}",
+                        class: "mr-sel__list mr-scroll",
+                        role: "listbox",
+                        for (i, f) in filters.iter().enumerate() {
+                            div {
+                                key: "{f.label}",
+                                id: "{option_id(&menu_base, i)}",
+                                class: option_class(false, menu_hl_now == Some(i)),
+                                role: "option",
+                                aria_selected: menu_hl_now == Some(i),
+                                onmousemove: move |_| {
+                                    if menu_hl() != Some(i) {
+                                        menu_hl.set(Some(i));
+                                    }
+                                },
+                                onclick: move |_| pick_filter.call(i),
+                                span { "{f.label}" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     };
 
     rsx! {
@@ -193,90 +287,14 @@ pub fn SearchBar(
                 },
             }
 
-            // The "+" that opens the list of filter types (only when there are filters).
-            if has_filters {
-                button {
-                    r#type: "button",
-                    class: "mr-fsearch__add",
-                    aria_haspopup: "listbox",
-                    aria_expanded: menu(),
-                    aria_controls: "{menu_list_id}",
-                    aria_activedescendant: menu_active_id,
-                    aria_label: "Add a filter",
-                    onclick: move |_| {
-                        let now = menu();
-                        menu.set(!now);
-                        if !now {
-                            menu_hl.set(Some(0));
-                        }
-                    },
-                    onkeydown: move |e: KeyboardEvent| {
-                        let key = e.key();
-                        if !menu() {
-                            if matches!(key, Key::ArrowDown | Key::ArrowUp) {
-                                e.prevent_default();
-                                menu.set(true);
-                                menu_hl.set(Some(0));
-                            }
-                            return;
-                        }
-                        match key {
-                            Key::Escape => {
-                                // only this menu closes, not a dialog around it
-                                e.stop_propagation();
-                                menu.set(false);
-                            }
-                            Key::Tab => menu.set(false),
-                            Key::Enter => {
-                                e.prevent_default();
-                                if let Some(i) = menu_hl_now {
-                                    pick_filter.call(i);
-                                }
-                            }
-                            _ if is_nav_key(&key) => {
-                                e.prevent_default();
-                                let next = next_index(menu_hl_now, filter_count, &key);
-                                menu_hl.set(next);
-                                if let Some(i) = next {
-                                    reveal(&option_id(&menu_base, i));
-                                }
-                            }
-                            _ => {}
-                        }
-                    },
-                    Icon { name: IconName::Plus }
-                }
-
-                if menu() {
-                    div {
-                        class: "mr-sel__backdrop",
-                        onclick: move |_| menu.set(false),
-                    }
-                    div { class: "mr-fsearch__menu",
-                        div { class: "mr-fsearch__menu-head", "Filter by" }
-                        div {
-                            id: "{menu_list_id}",
-                            class: "mr-sel__list mr-scroll",
-                            role: "listbox",
-                            for (i, f) in filters.iter().enumerate() {
-                                div {
-                                    key: "{f.label}",
-                                    id: "{option_id(&menu_base, i)}",
-                                    class: option_class(false, menu_hl_now == Some(i)),
-                                    role: "option",
-                                    aria_selected: menu_hl_now == Some(i),
-                                    onmousemove: move |_| {
-                                        if menu_hl() != Some(i) {
-                                            menu_hl.set(Some(i));
-                                        }
-                                    },
-                                    onclick: move |_| pick_filter.call(i),
-                                    span { "{f.label}" }
-                                }
-                            }
-                        }
-                    }
-                }
+            if quick.is_none() {
+                {add_filter.clone()}
+            }
+        }
+        if let Some(quick) = quick {
+            div { class: "mr-fsearch__row",
+                {quick}
+                {add_filter}
             }
         }
     }

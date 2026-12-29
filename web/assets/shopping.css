@@ -1,5 +1,5 @@
 .mr-shop-entry { position: sticky; top: 0; background: var(--mr-bg); z-index: 4; padding: .6rem 0; }
-.mr-shop-entry .mr-addcustom { align-items: end; margin: 0; }
+.mr-shop-entry .mr-addcustom { margin: 0; }
 .mr-shop-entry .mr-field { flex: 1; min-width: 0; }
 .mr-shop-entry .mr-input { min-height: 44px; font-size: 1rem; }
 .mr-shop-entry .mr-sel__opt, .mr-preview-row { min-height: 44px; display:flex; align-items:center; }

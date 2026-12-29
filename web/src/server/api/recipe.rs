@@ -165,7 +165,7 @@ pub async fn get_recipe_drafts() -> Result<Vec<RecipeDraft>, ServerFnError> {
 pub async fn save_recipe_draft(
     previous: Option<(Uuid, i32)>,
     content: serde_json::Value,
-) -> Result<(), ServerFnError> {
+) -> Result<(Uuid, i32), ServerFnError> {
     use crate::server::{app_state, server_fn_error};
     use api::features::recipe::repository;
 

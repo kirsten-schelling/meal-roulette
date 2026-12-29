@@ -2,15 +2,11 @@ use crate::components::ui::*;
 use crate::features::roll::settings::MAX_ROLL_DAYS;
 use dioxus::prelude::*;
 
-/// The top of the roll page: the wheel, how many dinners to plan, and the
-/// preset that sets the rest. The Roll button follows in `RollBar`.
+/// The top of the roll page: the wheel and how many dinners to plan. Tapping the count
+/// opens its stepper. The Roll button follows in `RollBar`.
 #[component]
-pub fn RollHero(
-    days: ReadSignal<u32>,
-    on_days: EventHandler<u32>,
-    spinning: bool,
-    children: Element,
-) -> Element {
+pub fn RollHero(days: ReadSignal<u32>, on_days: EventHandler<u32>, spinning: bool) -> Element {
+    let mut changing = use_signal(|| false);
     let wheel = if spinning {
         "mr-wheel mr-wheel--sm mr-wheel--spin"
     } else {
@@ -26,23 +22,30 @@ pub fn RollHero(
                 }
             }
             Heading { level: 1, "Roll" }
-            div { class: "mr-roll-plan",
-                NumberStepper {
-                    value: days,
-                    onchange: move |n| on_days.call(n),
-                    label: "Number of dinners".to_string(),
-                    min: 1,
-                    max: MAX_ROLL_DAYS,
+            button {
+                r#type: "button",
+                class: "mr-textlink",
+                aria_expanded: changing(),
+                aria_label: "Change number of dinners, now {days}",
+                onclick: move |_| changing.toggle(),
+                if days() == 1 {
+                    "1 dinner"
+                } else {
+                    "{days} dinners"
                 }
-                span {
-                    if days() == 1 {
-                        "dinner"
-                    } else {
-                        "dinners"
+                span { class: if changing() { "mr-sel__chevron mr-sel__chevron--open" } else { "mr-sel__chevron" } }
+            }
+            if changing() {
+                div { class: "mr-roll-plan",
+                    NumberStepper {
+                        value: days,
+                        onchange: move |n| on_days.call(n),
+                        label: "Number of dinners".to_string(),
+                        min: 1,
+                        max: MAX_ROLL_DAYS,
                     }
                 }
             }
-            {children}
         }
     }
 }
@@ -72,7 +75,11 @@ pub fn RollBar(
                 loading: rolling,
                 disabled,
                 onclick: move |_| on_roll.call(()),
-                if days == 1 { "Roll 1 dinner" } else { "Roll {days} dinners" }
+                if days == 1 {
+                    "Roll 1 dinner"
+                } else {
+                    "Roll {days} dinners"
+                }
             }
             if let Some(text) = note.clone() {
                 p { class: "{note_cls}", "{text}" }

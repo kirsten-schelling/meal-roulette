@@ -1,4 +1,4 @@
-use crate::components::ui::{Alert, Button, ButtonVariant, Input, Tone};
+use crate::components::ui::{Alert, Input, Tone};
 use crate::features::recipe::hooks::use_recipe::import_recipe_from_url;
 use crate::models::error_message;
 use dioxus::prelude::*;
@@ -8,49 +8,54 @@ use domain::recipe_import::RecipeImport;
 pub fn ImportFromLink(
     on_import: EventHandler<RecipeImport>,
     on_title: EventHandler<String>,
+    /// The page would not import. Gets the link, so it can be kept with the recipe.
+    on_failed: EventHandler<String>,
     has_title: bool,
-    mut url: Signal<String>,
+    mut entry: Signal<String>,
     mut loading: Signal<bool>,
 ) -> Element {
     let mut hint = use_signal(|| None as Option<String>);
     let mut error = use_signal(|| None as Option<String>);
 
-    let can_import = !loading() && !url().trim().is_empty();
+    let can_import = !loading() && !entry().trim().is_empty();
     let mut import = move || {
         if loading() || !can_import {
             return;
         }
-        let link = url().trim().to_string();
+        let link = entry().trim().to_string();
         if !is_web_link(&link) {
             if has_title {
                 hint.set(Some("That doesn't look like a link".to_string()));
             } else {
                 on_title.call(link);
-                url.set(String::new());
+                entry.set(String::new());
             }
             return;
         }
         loading.set(true);
         spawn(async move {
             error.set(None);
-            match import_recipe_from_url(link).await {
+            match import_recipe_from_url(link.clone()).await {
                 Ok(recipe) => on_import.call(recipe),
-                Err(e) => error.set(Some(error_message(&e))),
+                Err(e) => {
+                    error.set(Some(error_message(&e)));
+                    on_failed.call(link);
+                }
             }
+            entry.set(String::new());
             loading.set(false);
         });
     };
 
     rsx! {
-        div { class: "mr-inline-add",
+        div { class: "mr-entry",
             Input {
-                label: "Link or title".to_string(),
                 enterkeyhint: "go".to_string(),
                 autocomplete: "off".to_string(),
                 disabled: loading(),
-                value: url(),
+                value: entry(),
                 oninput: move |e: FormEvent| {
-                    url.set(e.value());
+                    entry.set(e.value());
                     hint.set(None);
                     error.set(None);
                 },
@@ -62,21 +67,21 @@ pub fn ImportFromLink(
                 error: hint(),
                 placeholder: "Paste a link or type a title".to_string(),
             }
-            Button {
-                variant: ButtonVariant::Outline,
+            button {
+                r#type: "button",
+                class: "mr-textlink mr-entry__go",
                 disabled: !can_import,
-                loading: loading(),
                 onclick: move |_| import(),
-                if !has_title && can_import && !is_web_link(url().trim()) {
-                    "Use title"
+                if loading() {
+                    "Importing…"
                 } else {
-                    "Import"
+                    "Go"
                 }
             }
         }
         if let Some(msg) = error() {
             Alert { tone: Tone::Red, title: "Couldn’t import this page",
-                "{msg} Keep the link as an idea or paste the ingredients below."
+                "{msg} Paste the ingredients instead, or finish it later."
             }
         }
     }

@@ -28,17 +28,20 @@ fn read_settings(preset: &RollPreset) -> Result<(RollSettings, Vec<String>), Str
 #[derive(Clone, PartialEq)]
 enum Ask {
     Discard(Box<RollPreset>),
-    Reset,
     Delete(Uuid, String),
 }
 
 #[component]
-pub fn PresetBar(settings: Signal<RollSettings>) -> Element {
+pub fn PresetBar(
+    settings: Signal<RollSettings>,
+    /// What the chosen preset holds, to tell whether the rules have been edited.
+    baseline: Signal<Option<RollSettings>>,
+    /// The settings a preset fills in. They sit between its name and its Update button.
+    children: Element,
+) -> Element {
     let presets = use_get_roll_presets();
     let toast = use_toast();
     let mut selected = use_signal(|| None as Option<Uuid>);
-    // What the chosen preset holds, to tell whether the rules have been edited.
-    let mut baseline = use_signal(|| None as Option<RollSettings>);
     let mut applied_default = use_signal(|| false);
     let mut ask = use_signal(|| None as Option<Ask>);
     let mut naming = use_signal(|| None as Option<String>);
@@ -93,18 +96,13 @@ pub fn PresetBar(settings: Signal<RollSettings>) -> Element {
         }
     });
 
-    let list = match presets() {
-        Some(Ok(list)) => list,
-        Some(Err(e)) => {
-            return rsx! {
-                Text { small: true, muted: true, "Presets unavailable: {error_message(&e)}" }
-            };
-        }
-        None => return rsx! {},
+    let (list, load_error) = match presets() {
+        Some(Ok(list)) => (list, None),
+        Some(Err(e)) => (Vec::new(), Some(error_message(&e))),
+        None => (Vec::new(), None),
     };
     let chosen = selected().and_then(|id| list.iter().find(|p| p.id == id).cloned());
-    let reset_to = baseline().unwrap_or_else(RollSettings::initial);
-    let edited = settings() != reset_to;
+    let edited = settings() != baseline().unwrap_or_else(RollSettings::initial);
     let mut options = vec![SelectOption::new("", "No preset")];
     options.extend(list.iter().map(|p| {
         let label = if p.is_default {
@@ -294,18 +292,6 @@ pub fn PresetBar(settings: Signal<RollSettings>) -> Element {
                     Text { "This replaces the current rules and dinner count." }
                 }
             }
-            if let Some(Ask::Reset) = ask() {
-                ConfirmDialog {
-                    title: "Reset this roll?".to_string(),
-                    confirm_label: "Reset".to_string(),
-                    on_confirm: move |_| {
-                        settings.set(reset_to.clone());
-                        ask.set(None);
-                    },
-                    on_cancel: move |_| ask.set(None),
-                    Text { "Discard edits to the rules and dinner count. Saved presets stay the same." }
-                }
-            }
             if let Some(Ask::Delete(id, name)) = ask() {
                 ConfirmDialog {
                     title: format!("Delete the preset “{name}”?"),
@@ -318,7 +304,9 @@ pub fn PresetBar(settings: Signal<RollSettings>) -> Element {
                 }
             }
             if let Some(name) = naming() {
-                Modal { title: "Save as new preset".to_string(), on_close: move |_| naming.set(None),
+                Modal {
+                    title: "Save as new preset".to_string(),
+                    on_close: move |_| naming.set(None),
                     Input {
                         label: "Name".to_string(),
                         value: name.clone(),
@@ -344,59 +332,61 @@ pub fn PresetBar(settings: Signal<RollSettings>) -> Element {
                     }
                 }
             }
-            span { class: "mr-presetbar__label", "Preset" }
-            Select {
-                compact: true,
-                aria_label: "Preset".to_string(),
-                value,
-                options,
-                onchange: on_pick,
+            if let Some(message) = load_error {
+                Text { small: true, muted: true, "Presets unavailable: {message}" }
             }
-            if edited && chosen.is_some() {
-                span { class: "mr-presetbar__edited", "Edited" }
-            }
-            ActionMenu { label: "More preset actions".to_string(),
-                ActionMenuItem {
-                    onclick: move |_| naming.set(Some(String::new())),
-                    if chosen.is_some() { "Save as a copy…" } else { "Save as new preset…" }
-                }
-                ActionMenuItem {
-                    disabled: !can_make_default,
-                    onclick: move |_| {
-                        if let Some(id) = chosen_id {
-                            make_default(id);
-                        }
-                    },
-                    "Make default"
-                }
-                ActionMenuItem {
-                    danger: true,
-                    disabled: chosen_id.is_none(),
-                    onclick: {
-                        let name = chosen_name.clone();
-                        move |_| {
-                            if let Some(id) = chosen_id {
-                                ask.set(Some(Ask::Delete(id, name.clone())));
-                            }
-                        }
-                    },
-                    "Delete preset"
-                }
-            }
-            if edited {
-                Button {
-                    variant: ButtonVariant::Ghost,
-                    disabled: busy(),
-                    onclick: move |_| ask.set(Some(Ask::Reset)),
-                    "Reset"
-                }
-                if let Some(preset) = chosen {
-                    Button {
-                        variant: ButtonVariant::Outline,
-                        loading: busy(),
-                        onclick: move |_| update(preset.clone(), false),
-                        "Update {chosen_name}"
+            div { class: "mr-presetbar__row",
+                div { class: "mr-presetbar__pick",
+                    Select {
+                        aria_label: "Preset".to_string(),
+                        value,
+                        options,
+                        onchange: on_pick,
                     }
+                    if edited && chosen.is_some() {
+                        span { class: "mr-presetbar__edited", "Edited" }
+                    }
+                }
+                ActionMenu { label: "More preset actions".to_string(),
+                    ActionMenuItem { onclick: move |_| naming.set(Some(String::new())),
+                        if chosen.is_some() {
+                            "Save as a copy…"
+                        } else {
+                            "Save as new preset…"
+                        }
+                    }
+                    ActionMenuItem {
+                        disabled: !can_make_default,
+                        onclick: move |_| {
+                            if let Some(id) = chosen_id {
+                                make_default(id);
+                            }
+                        },
+                        "Make default"
+                    }
+                    ActionMenuItem {
+                        danger: true,
+                        disabled: chosen_id.is_none(),
+                        onclick: {
+                            let name = chosen_name.clone();
+                            move |_| {
+                                if let Some(id) = chosen_id {
+                                    ask.set(Some(Ask::Delete(id, name.clone())));
+                                }
+                            }
+                        },
+                        "Delete preset"
+                    }
+                }
+            }
+            {children}
+            if let Some(preset) = chosen.filter(|_| edited) {
+                button {
+                    r#type: "button",
+                    class: "mr-textlink",
+                    disabled: busy(),
+                    onclick: move |_| update(preset.clone(), false),
+                    "Update {chosen_name}"
                 }
             }
             if let Some(previous) = undo().filter(|preset| Some(preset.id) == chosen_id) {

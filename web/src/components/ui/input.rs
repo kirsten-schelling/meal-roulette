@@ -55,6 +55,7 @@ pub fn Input(
 ) -> Element {
     let id = use_control_id();
     let has_error = error.is_some();
+    let unlabelled = label.is_none();
     let numeric = matches!(inputmode.as_deref(), Some("numeric" | "decimal"));
 
     rsx! {
@@ -69,6 +70,7 @@ pub fn Input(
                 r#type: "{kind}",
                 value: "{value}",
                 placeholder: placeholder.clone().unwrap_or_default(),
+                aria_label: unlabelled.then(|| placeholder.clone()).flatten(),
                 required,
                 disabled,
                 inputmode,
